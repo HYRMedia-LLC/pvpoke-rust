@@ -1,7 +1,6 @@
 # Simulate a battle and rank a cup
 
 Start with the [complete example](../examples/battle.rs).
-It uses the crate name `pvpoke_rust` in Rust code.
 
 ## Supply the game data
 
@@ -32,4 +31,3 @@ Call `ranker::run` to get one result per scenario.
 Set `RunOptions::matrix` to keep the matchup ratings in target order.
 For an overall ranking, supply all five scenarios and call `ranker::pipeline`.
 The required slugs are `leads`, `closers`, `switches`, `chargers`, and `attackers`.
-The example uses only `closers`.
