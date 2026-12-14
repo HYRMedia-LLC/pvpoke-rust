@@ -14,7 +14,7 @@ The links below identify the JavaScript source files for each part of the Rust l
 | [teamranker](../src/teamranker/mod.rs) | [TeamRanker.js](https://github.com/pvpoke/pvpoke/blob/master/src/js/battle/rankers/TeamRanker.js) | Rate candidates against a team. |
 | [training](../src/training/mod.rs) | [TrainingAI.js](https://github.com/pvpoke/pvpoke/blob/master/src/js/training/TrainingAI.js) | Evaluate matchups and choose actions, shields, and switches. |
 
-The port uses the [JavaScript revision used for comparison](https://github.com/hyrmedia-hector/pvpoke/tree/a9dfd500421cacf2842d54d8adcb15830c1eef2b/src/js).
+The port uses the [JavaScript revision used for comparison](https://github.com/hyrmedia-hector/pvpoke/tree/a977965d47354ab67c060e4c5941a56e5d13c4f6/src/js).
 The original project can change after that revision.
 
 The caller owns the game data and the list of Pokémon. The ranker plays scenarios in sequence.
