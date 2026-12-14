@@ -1,0 +1,168 @@
+//! Tests of the scoring rules and overall formula.
+
+use super::encode;
+use super::output::{MovesOut, Moveset, RankEntry};
+use super::overall::overall_score;
+use super::rows::{Match, Ratings};
+use super::score::{
+    Board, CUSTOM_ITERATIONS, RowScore, best_of, iterations, scale_score, score_passes, score_row,
+    sort_desc_by_key,
+};
+
+fn matches(ratings: &[(f64, f64)]) -> Vec<Match> {
+    ratings
+        .iter()
+        .enumerate()
+        .map(|(j, &(adj, adj_op))| {
+            Match::new(
+                j,
+                Ratings {
+                    rating: adj as i32,
+                    adj,
+                    op: adj_op as i32,
+                    adj_op,
+                },
+            )
+        })
+        .collect()
+}
+
+/// A list a, b, c with targets a, b: when every target is cut after it scored, each row has a positive score
+/// over no weight. That score is unbounded (PvPoke's Infinity): above every score, a best score that cuts
+/// nothing in the next pass, and null in the ranking file.
+#[test]
+fn unbounded_row_score() {
+    let board = Board {
+        rows: 3,
+        targets: &[0, 1],
+        weights: &[1.0, 1.0],
+    };
+    let mut rows: Vec<Vec<Match>> = (0..3).map(|_| matches(&[(600.0, 400.0); 2])).collect();
+    let pass0 = [10.0, 10.0, 1000.0].map(RowScore::Value);
+
+    // Pass 0: the targets score 10 of 1000, below the 0.1 cutoff.
+    let best = best_of(&pass0);
+    let pass1: Vec<RowScore> = (0..3)
+        .map(|i| score_row(&board, i, &mut rows[i], &pass0, 0, best, false).unwrap())
+        .collect();
+    assert_eq!(pass1, [RowScore::Unbounded; 3]);
+
+    // Pass 1: the best score is unbounded, so no ratio has a value and nothing is cut: each target weighs 1.
+    let best = best_of(&pass1);
+    assert_eq!(best, RowScore::Unbounded);
+    for (i, row) in rows.iter_mut().enumerate() {
+        let s = score_row(&board, i, row, &pass1, 1, best, false).unwrap();
+        assert_eq!(s, RowScore::Value(600.0), "row {i} pass 1");
+    }
+
+    // The order: unbounded first. A score under an unbounded best is 0, an unbounded one has no value.
+    let (unbounded, finite) = (RowScore::Unbounded, RowScore::Value(500.0));
+    let mut order = [finite, unbounded, RowScore::Value(700.0)];
+    sort_desc_by_key(&mut order, |s| s.key());
+    assert_eq!(order, [unbounded, RowScore::Value(700.0), finite]);
+    assert_eq!(scale_score(finite, unbounded), Some(0.0));
+    for (s, h) in [
+        (unbounded, unbounded),
+        (unbounded, finite),
+        (finite, RowScore::Value(0.0)),
+        (RowScore::NoValue, finite),
+    ] {
+        assert_eq!(scale_score(s, h), None, "scale_score({s:?}, {h:?})");
+    }
+    assert_eq!(scale_score(RowScore::Value(250.0), finite), Some(50.0));
+
+    let entry = RankEntry {
+        species_id: "a".into(),
+        species_name: "A".into(),
+        rating: 500,
+        matchups: vec![],
+        counters: vec![],
+        moves: MovesOut::default(),
+        moveset: Moveset {
+            ids: vec![],
+            fast_array: false,
+        },
+        score: scale_score(unbounded, finite),
+    };
+    let file = String::from_utf8(encode(&[entry])).unwrap();
+    assert!(file.contains(r#""score":null"#), "{file}");
+}
+
+/// PvPoke's cutoff (Ranker.js, rankings[j].scores[n]) reads the score of the row at the target's index, also
+/// when the targets are not the whole list (list a, b, c and targets b, c). Target b is at index 0, so its cutoff
+/// reads row a: with a at 10 of 1000, the match against b is scored and then weighs 0.
+#[test]
+fn cutoff_reads_the_row_at_the_target_index() {
+    let board = Board {
+        rows: 3,
+        targets: &[1, 2],
+        weights: &[1.0, 1.0],
+    };
+    let (vs_b, vs_c) = (600.0, 400.0);
+    let mut row = matches(&[(vs_b, 1000.0 - vs_b), (vs_c, 1000.0 - vs_c)]);
+    let mut scores = [10.0, 1000.0, 1000.0].map(RowScore::Value);
+    let s = score_row(
+        &board,
+        0,
+        &mut row.clone(),
+        &scores,
+        0,
+        best_of(&scores),
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        s,
+        RowScore::Value(vs_b + vs_c),
+        "both matches over the weight of c"
+    );
+
+    // With row a above the cutoff, no target is cut: the mean of the two matches.
+    scores[0] = RowScore::Value(1000.0);
+    let s = score_row(&board, 0, &mut row, &scores, 0, best_of(&scores), false).unwrap();
+    assert_eq!(s, RowScore::Value((vs_b + vs_c) / 2.0));
+}
+
+/// Ranker.js runs 7 weighted scoring passes for a custom cup and 1 for every other cup. Each pass applies the
+/// soft cap to the adjusted rating of a win again.
+#[test]
+fn scoring_passes_by_cup() {
+    assert_eq!(CUSTOM_ITERATIONS, 7);
+    for (cup, want) in [("custom", 7), ("all", 1), ("golden-cup", 1)] {
+        assert_eq!(iterations(cup), want, "cup {cup}");
+    }
+    let board = Board {
+        rows: 2,
+        targets: &[0, 1],
+        weights: &[1.0, 1.0],
+    };
+    for n in [1, 7] {
+        let mut rows: Vec<super::rows::Row> = (0..2)
+            .map(|_| super::rows::Row {
+                species_name: String::new(),
+                rating: 500,
+                matches: matches(&[(800.0, 200.0), (400.0, 600.0)]),
+                totals: vec![],
+            })
+            .collect();
+        score_passes(&board, &mut rows, n, false).unwrap();
+        let mut want = 800.0;
+        for _ in 0..n {
+            want = 700.0 + libm::pow(want - 700.0, 0.5);
+        }
+        assert_eq!(rows[0].matches[0].adj_rating, want, "{n} passes");
+    }
+}
+
+/// The weighted mean and the low-score adjustment.
+#[test]
+fn overall_score_examples() {
+    let floor_tenth = |x: f64| (x * 10.0).floor() / 10.0;
+    let s = overall_score([88.0, 87.4, 90.2, 94.7, 94.3], 94.0);
+    assert!((s - 92.9170370516607).abs() <= 1e-12, "{s}");
+    assert_eq!(floor_tenth(s * 0.25 + 95.0 * 0.75), 94.4);
+    // The low-score rule: attackers 70 and consistency 72 are both at most 75.
+    let s = overall_score([50.0, 60.0, 55.0, 58.0, 70.0], 72.0);
+    assert!((s - 64.91401615194006).abs() <= 1e-12, "low rule {s}");
+    assert_eq!(floor_tenth(s), 64.9);
+}
