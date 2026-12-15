@@ -280,8 +280,7 @@ fn stat_product_range(d: &PokemonData) -> (f64, f64) {
     )
 }
 
-/// The checks of the league and cup that read only the entry: released, not Great League ineligible below
-/// CP 2500, and a duplicate1500 entry only in Great League of the all, retro and halloween cups.
+/// Check release status, Great League eligibility and cup-specific duplicates.
 fn entry_allowed(gm: &GameMaster, d: &PokemonData, id: &str, cp: i32, cup_name: &str) -> bool {
     if !d.released {
         return false;
@@ -289,5 +288,8 @@ fn entry_allowed(gm: &GameMaster, d: &PokemonData, id: &str, cp: i32, cup_name: 
     if cp < 2500 && gm.great_league_ineligible.iter().any(|g| g == id) {
         return false;
     }
-    !d.has_tag("duplicate1500") || cp == 1500 && matches!(cup_name, "all" | "retro" | "halloween")
+    if d.has_tag("duplicateeuic") && cup_name != "euic2027" {
+        return false;
+    }
+    !d.has_tag("duplicate1500") || cp == 1500 && matches!(cup_name, "all" | "retro")
 }

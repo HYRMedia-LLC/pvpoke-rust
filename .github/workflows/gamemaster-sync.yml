@@ -1,0 +1,101 @@
+name: Gamemaster sync
+
+on:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+    inputs:
+      upstream_sha:
+        description: Full commit SHA on pvpoke/pvpoke master (default is the latest commit)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gamemaster-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      sha: ${{ steps.update.outputs.sha }}
+      checks: ${{ steps.checks.outcome }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: update
+        env:
+          UPSTREAM_SHA: ${{ inputs.upstream_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          scripts/sync-gamemaster.sh "$UPSTREAM_SHA"
+          if git diff --quiet -- data/gamemaster.json; then exit 0; fi
+          sha=$(jq -er .commit data/SOURCE.json)
+          prs=$(gh pr list --state all --head "sync/gamemaster-${sha:0:12}" --json number --jq length)
+          if [[ "$prs" == 0 ]]; then echo "sha=$sha" >> "$GITHUB_OUTPUT"; fi
+      - id: checks
+        if: steps.update.outputs.sha != ''
+        continue-on-error: true
+        run: scripts/verify.sh
+
+  # Fetch the same Git object on a fresh runner. Only the final step has the write token.
+  publish:
+    needs: sync
+    if: needs.sync.outputs.sha != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      SHA: ${{ needs.sync.outputs.sha }}
+      CHECKS: ${{ needs.sync.outputs.checks }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Prepare the data commit
+        run: |
+          set -euo pipefail
+          scripts/sync-gamemaster.sh "$SHA"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/gamemaster.json data/SOURCE.json
+          git commit -m "data: sync gamemaster to PvPoke ${SHA:0:12}"
+      - name: Open a pull request for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch="sync/gamemaster-${SHA:0:12}"
+          old=$(git show HEAD^:data/SOURCE.json | jq -er .commit)
+          gh auth setup-git
+          # Retry a failed PR creation only if the remote branch still has the same files.
+          remote=$(git ls-remote origin "refs/heads/$branch")
+          if [[ -n "$remote" ]]; then
+            git fetch --depth=1 origin "refs/heads/$branch"
+            git diff --exit-code --quiet HEAD FETCH_HEAD
+          else
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          # GitHub can hold the pull_request run for approval when the job token opens a PR.
+          gh workflow run ci.yml --ref "$branch"
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          body="Review the [upstream changes](https://github.com/pvpoke/pvpoke/compare/$old...$SHA), including any changes to the JavaScript engine."
+          body="$body [Verification result]($run) was $CHECKS."
+          if [[ "$CHECKS" != success ]]; then
+            body="$body Fix the failed checks before merging."
+          fi
+          gh pr create --base main --head "$branch" --title "data: sync gamemaster to PvPoke ${SHA:0:12}" --body "$body"
+          [[ "$CHECKS" == success ]]

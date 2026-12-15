@@ -1,5 +1,23 @@
-# Rank the garden cup
+# Rank Venusaur and Charizard
 
-`rank-closers` checks both ratings and their order in the shieldless scenario.
+Compare the two Pokémon with no shields or initial energy.
 
-Use an empty ranking to select moves and play battles. Missing ranking data fails in the default mode. Automatic mode skips battles.
+## Sub-features
+
+- `rank-closers` checks the order and both ratings.
+
+## How to get to it (user POV)
+
+Run `cargo run --locked --example battle`. The example calls `ranker::run` with the two species and the `closers` scenario.
+
+## Driving it with scripts/verify.sh
+
+Preconditions: The battle finishes and the game master contains `YAWN` for move selection.
+
+- Run `scripts/verify.sh`. Check the last two lines of `stdout`.
+- Require `closers #1 Charizard (591)` followed by `closers #2 Venusaur (408)`.
+
+## Gotchas
+
+The ratings apply only to this pair. Use an empty ranking in force mode to play battles.
+Automatic mode skips battles.

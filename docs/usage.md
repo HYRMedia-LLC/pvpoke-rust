@@ -7,7 +7,7 @@ Start with the [complete example](../examples/battle.rs).
 Pass PvPoke game master JSON bytes to `GameMaster::parse`.
 Keep the game master alive while the Pokémon and ranking results borrow its data.
 Use `cup_by_name` to select a cup.
-The [example data](../examples/gamemaster.json) shows the required species, moves, cup, and scenario.
+The example loads the [full game master](../data/gamemaster.json) and selects the `all` cup.
 Include the move ID `YAWN` in the game master. The move usage calculation uses it as a baseline.
 
 ## Play one matchup
@@ -24,6 +24,8 @@ A battle changes the HP, energy, moves, and forms in your list.
 ## Rank a cup
 
 Create a `ranker::Config` with the CP limit and cup.
+The example limits `species` to Venusaur and Charizard and selects the `closers` scenario by name.
+The two ratings apply only to this pair.
 Set `ranking_data` to `Some(Vec::new())` to select moves without a previous ranking.
 The default mode requires this field. Use `gamemaster::rankings` to read an existing ranking instead.
 
