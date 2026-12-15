@@ -1,4 +1,4 @@
-//! Simulate a battle and rank the same two fictional species without shields.
+//! Simulate a Great League battle and rank the same two Pokémon without shields.
 
 use pvpoke_rust::battle::Battle;
 use pvpoke_rust::gamemaster::GameMaster;
@@ -6,8 +6,13 @@ use pvpoke_rust::pokemon::{Arena, Pokemon};
 use pvpoke_rust::ranker::{self, Config, RunOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let gm = GameMaster::parse(include_bytes!("gamemaster.json"))?;
-    let cup = gm.cup_by_name("garden").ok_or("missing garden cup")?;
+    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"))?;
+    let cup = gm.cup_by_name("all").ok_or("missing all cup")?;
+    let closers = gm
+        .ranking_scenarios
+        .iter()
+        .find(|scenario| scenario.slug == "closers")
+        .ok_or("missing closers scenario")?;
     println!(
         "Loaded {} species and {} moves",
         gm.pokemon.len(),
@@ -17,8 +22,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut battle = Battle::new();
     let arena = Arena::new(battle.cp, battle.level_cap);
     let mut pair = [
-        Pokemon::new(&gm, "bramblebud", 0, &arena)?,
-        Pokemon::new(&gm, "cinderkin", 1, &arena)?,
+        Pokemon::new(&gm, "venusaur", 0, &arena)?,
+        Pokemon::new(&gm, "charizard", 1, &arena)?,
     ];
     for slot in 0..pair.len() {
         pair[slot].initialize_at_cp(&arena)?;
@@ -26,7 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     battle.simulate(&mut pair)?;
     let winner = battle.winner().slot.ok_or("unexpected tie")?;
-    assert_eq!(pair[winner].species_id, "cinderkin");
+    assert_eq!(pair[winner].species_id, "charizard");
     assert_eq!(pair[0].hp, 0);
     assert!(pair[winner].hp > 0);
     println!(
@@ -35,6 +40,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let mut config = Config::new(arena.cp, cup.clone());
+    config.species = Some(pair.iter().map(|p| p.species_id.clone()).collect());
+    config.scenarios = Some(vec![closers.clone()]);
     // An empty ranking selects moves using YAWN as a baseline, then plays the battles.
     config.ranking_data = Some(Vec::new());
     let result = ranker::run(&gm, &config, RunOptions::default())?;
