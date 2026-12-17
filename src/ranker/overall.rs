@@ -96,9 +96,7 @@ pub fn build_overall<'gm>(
         built.push(final_overall(gm, &arena, cup_overrides, row, s)?);
     }
 
-    // The overall file, best to worst.
     built.sort_by(|a, b| cmp_num(b.0.score, a.0.score));
-    // The consistency file: the same rows, scored and ordered by consistency, without the scores list.
     let mut consistency: Vec<OverallEntry> = built
         .iter()
         .map(|(e, c)| OverallEntry {

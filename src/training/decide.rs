@@ -58,17 +58,10 @@ const OVERFARM_ENERGY_CAP: i32 = 100;
 const OVERFARM_LOW_HP_RATIO: f64 = 0.2;
 const OVERFARM_NO_CHANCE: f64 = -1.0;
 
-/// A switch weight before and after exponentiation.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SwitchPower {
-    pub base: f64,
-    pub power: f64,
-}
-
 /// The weight of a bench Pokemon whose NO_BAIT scenario against the opponent has `average`: dramatically
 /// scaled by winning or losing; a win favors the hard counter when the opponent is switch locked (`locked`),
 /// else the softer counter. At least 1.
-pub fn switch_weight(average: f64, locked: bool) -> (f64, SwitchPower) {
+pub fn switch_weight(average: f64, locked: bool) -> f64 {
     let (base, scale) = if average < SWITCH_WIN_RATING {
         (average / 100.0, SWITCH_LOSING_SCALE)
     } else if locked {
@@ -82,7 +75,7 @@ pub fn switch_weight(average: f64, locked: bool) -> (f64, SwitchPower) {
     } else {
         round_half_up(power)
     };
-    (weight.max(1.0), SwitchPower { base, power })
+    weight.max(1.0)
 }
 
 impl Ai<'_> {
@@ -120,7 +113,7 @@ impl Ai<'_> {
                 || pk[poke].hp <= 0;
             options.push(Weighted {
                 name: n,
-                weight: switch_weight(average, locked).0,
+                weight: switch_weight(average, locked),
             });
         }
         Ok(options)
@@ -149,7 +142,6 @@ impl Ai<'_> {
         attacker: usize,
         defender: usize,
     ) -> Result<[Weighted<bool>; 2], Error> {
-        // First, how hot are we looking in this current matchup?
         let current_rating = self
             .run_scenario(b, pk, ScenarioKind::NoBait, defender, attacker)?
             .average;
@@ -168,7 +160,6 @@ impl Ai<'_> {
             + f64::from((SHIELD_MAX_LEVEL - self.level as i32) * SHIELD_LEVEL_SCALE);
         let (mut yes_weight, mut no_weight) = (level_weight, level_weight);
 
-        // Will this attack hurt?
         let move_damage = a.mv(m).damage;
         let damage_weight = round_half_up(
             (f64::from(move_damage) / f64::from(d.hp).max(f64::from(d.stats.hp) / 2.0))
@@ -242,7 +233,6 @@ impl Ai<'_> {
             yes_weight = round_half_up(yes_weight / 2.0);
         }
 
-        // Is this the last Pokemon remaining? If so, protect it at all costs.
         if remaining == 1 {
             yes_weight *= SHIELD_LAST_FACTOR;
             no_weight = round_half_up(no_weight / SHIELD_LAST_NO_DIVISOR);
@@ -300,7 +290,6 @@ impl Ai<'_> {
             .flatten()
             .filter(|&m| estimate >= i64::from(a.mv(m).energy()))
             .collect();
-        // Sort moves by damage.
         moves.sort_by_key(|&m| std::cmp::Reverse(a.mv(m).damage));
 
         let remaining = player.remaining_pokemon(pk);
@@ -315,11 +304,9 @@ impl Ai<'_> {
                     weight += SHIELD_ACID_SPRAY_BONUS;
                 }
             }
-            // Be more cautious when you have more shields.
             if i == 0 {
                 weight += f64::from(player.shields);
             }
-            // Am I the last Pokemon and will this move faint me? Better protect myself.
             if remaining == 1 && mv.damage >= d.hp {
                 weight += SHIELD_LAST_KO_BONUS;
             }
@@ -393,7 +380,6 @@ impl Ai<'_> {
                 perform = true;
             }
             if perform {
-                // Determine a Pokemon to switch to.
                 action = Some(ActionKind::Switch(self.decide_switch(b, pk)?));
             }
         }
@@ -423,11 +409,9 @@ impl Ai<'_> {
                         chance = OVERFARM_NO_CHANCE;
                     }
                 }
-                // Don't overfarm if this Pokemon has extremely low HP.
                 if hp_ratio(p) < OVERFARM_LOW_HP_RATIO {
                     chance = OVERFARM_NO_CHANCE;
                 }
-                // Perform overfarm.
                 if (b.random() * chance).floor() > 0.0 {
                     action = Some(ActionKind::Fast);
                 }

@@ -1,9 +1,7 @@
 //! The AI: the strategy of a matchup (`evaluate_matchup`), `process_strategy` and
 //! `calculate_potential_damage`.
 
-use super::{
-    Archetype, Error, Scenario, ScenarioKind, Scenarios, Strategy, Tactic, hp_ratio, round_half_up,
-};
+use super::{Archetype, Error, ScenarioKind, Scenarios, Strategy, Tactic, hp_ratio, round_half_up};
 use crate::battle::{Battle, Weighted, choose_option};
 use crate::pokemon::Pokemon;
 
@@ -120,7 +118,6 @@ impl<'a> Ai<'a> {
             pk[i].farm_energy = false;
         }
 
-        // Sim multiple scenarios to help determine strategy.
         self.scenarios = None;
         let both_bait = self.run_scenario(b, pk, ScenarioKind::BothBait, poke, opponent)?;
         let neither_bait = self.run_scenario(b, pk, ScenarioKind::NeitherBait, poke, opponent)?;
@@ -170,7 +167,6 @@ impl<'a> Ai<'a> {
                 }
             }
 
-            // Don't switch Pokemon when HP is low.
             let (me, them) = (&b.players()[side], &b.players()[other]);
             if preserve
                 && them.switch_timer - me.switch_timer < PRESERVE_SWITCH_TIMER_WINDOW
@@ -185,7 +181,6 @@ impl<'a> Ai<'a> {
             });
             total_switch_weight += switch_weight;
 
-            // See if it's feasible to build up energy before switching.
             if self.has(Strategy::SwitchFarm) {
                 let o = &pk[opponent];
                 let fast = o.mv(o.fast_move.ok_or(Error::MissingMove)?);
@@ -245,11 +240,9 @@ impl<'a> Ai<'a> {
                         bait_weight += BAIT_DPE_BONUS;
                     }
                 }
-                // If behind on shields, bait more.
                 if b.players()[side].shields < b.players()[other].shields {
                     bait_weight += BAIT_SHIELD_BONUS;
                 }
-                // If this matchup is very bad, consider not baiting.
                 if overall_rating < BAD_MATCHUP_RATING {
                     bait_weight = 1.0;
                 }
@@ -258,7 +251,6 @@ impl<'a> Ai<'a> {
                 if p.mv(best).id() == "SKULL_BASH" && b.players()[side].remaining_pokemon(pk) > 1 {
                     bait_weight = 0.0;
                 }
-                // If the Pokemon has very low health, don't bait.
                 if hp_ratio(p) < LOW_HP_RATIO && p.energy < LOW_HP_BAIT_ENERGY {
                     bait_weight = 0.0;
                 }
@@ -286,11 +278,9 @@ impl<'a> Ai<'a> {
 
             if self.has(Strategy::FarmEnergy) {
                 let mut farm_weight = round_half_up((farm_avg - FARM_BASE) / FARM_SCALE);
-                // Let's farm if we'll win and the opponent is low on energy.
                 if pk[opponent].energy < FARM_LOW_ENERGY && farm_avg > FARM_WIN_RATING {
                     farm_weight += FARM_WIN_BONUS;
                 }
-                // Don't farm against the last Pokemon.
                 if b.players()[other].remaining_pokemon(pk) < 2 {
                     farm_weight = 0.0;
                 }
@@ -358,16 +348,4 @@ pub fn calculate_potential_damage(
         }
     }
     Ok(best)
-}
-
-/// The scenario of a kind, for a caller that reads one.
-impl Scenarios {
-    pub fn get(&self, kind: ScenarioKind) -> &Scenario {
-        match kind {
-            ScenarioKind::BothBait => &self.both_bait,
-            ScenarioKind::NeitherBait => &self.neither_bait,
-            ScenarioKind::NoBait => &self.no_bait,
-            ScenarioKind::Farm => &self.farm,
-        }
-    }
 }
