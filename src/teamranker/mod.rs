@@ -14,8 +14,8 @@ pub use rank::{
 };
 pub use traits::{Similarity, Traits, generate_traits, moveset_string};
 
-use crate::gamemaster::{Cup, GameMaster, RankingEntry};
-use crate::pokemon::{self, Arena, Pokemon};
+use crate::gamemaster::Cup;
+use crate::pokemon::{self, Pokemon};
 use crate::{battle, roster};
 
 /// An error of the team ranker.
@@ -207,42 +207,6 @@ pub fn apply_settings_to_pokemon(s: &Settings, p: &mut Pokemon) -> Result<(), Er
         p.is_custom = true;
     }
     Ok(())
-}
-
-/// The format of a Team Builder run or a page: the CP
-/// limit, the level cap, the cup and its overall ranking file.
-#[derive(Clone, Copy, Debug)]
-pub struct Format<'a> {
-    pub cp: i32,
-    pub level_cap: f64,
-    pub cup: &'a Cup,
-    pub rankings: Option<&'a [RankingEntry]>,
-}
-
-impl<'a> Format<'a> {
-    /// The gamemaster cup of a name at a CP: the level cap of the cup, else `level_cap`.
-    pub fn new(
-        gm: &'a GameMaster,
-        cup_name: &str,
-        cp: i32,
-        level_cap: f64,
-        rankings: Option<&'a [RankingEntry]>,
-    ) -> Result<Format<'a>, Error> {
-        let cup = gm
-            .cup_by_name(cup_name)
-            .ok_or_else(|| Error::UnknownCup(cup_name.to_string()))?;
-        Ok(Format {
-            cp,
-            level_cap: cup_level_cap(cup).unwrap_or(level_cap),
-            cup,
-            rankings,
-        })
-    }
-
-    /// The arena of the format, without an opponent.
-    pub fn arena(&self) -> Arena {
-        Arena::new(self.cp, self.level_cap)
-    }
 }
 
 /// The level cap of a cup, when it has one.

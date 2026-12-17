@@ -389,7 +389,6 @@ pub(super) fn finish<'gm>(
         ));
     }
 
-    // Sort the rankings from best to worst, then scale the scores to 100.
     sort_desc_by_key(&mut ranked, |(s, _)| s.key());
     let highest = ranked.first().ok_or(Error::EmptyRanking)?.0;
     let entries = ranked
