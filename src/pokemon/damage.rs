@@ -106,24 +106,6 @@ impl<'gm> Pokemon<'gm> {
     /// for charged moves (which reads the arena's CP); a percent move reads only its power and the defender's
     /// maximum HP.
     pub fn damage_to(&self, m: MoveId, defender: &Defender, arena: &Arena) -> i32 {
-        let mv = self.mv(m);
-        if mv.percent_max_hp {
-            return damage::percent_max_hp(mv.power(), defender.max_hp);
-        }
-        let eff = defender.type_effectiveness(mv.move_type());
-        let mut attack = self.effective_stat(0, false);
-        let mega = damage::mega_multiplier(mv.is_mega_move() && self.is_mega(), self.mega_level);
-        if self.is_aegislash_shield() && mv.charged {
-            attack = self.blade_attack(arena);
-        }
-        damage::default(
-            mv.power(),
-            mv.stab,
-            attack,
-            defender.defense,
-            eff,
-            1.0,
-            mega,
-        )
+        self.damage_inputs(*defender, arena).damage(self.mv(m))
     }
 }

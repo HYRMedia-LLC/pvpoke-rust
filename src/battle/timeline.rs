@@ -33,36 +33,6 @@ pub enum EventKind {
     FormChange,
 }
 
-impl EventKind {
-    /// The PvPoke event type ("fast water buff", "tap interaction", "shield", ...).
-    pub fn type_name(&self) -> String {
-        let moved = |kind: &str, t: Type, b: &Option<BuffKind>| {
-            let buff = match b {
-                Some(BuffKind::Buff) => " buff",
-                Some(BuffKind::Debuff) => " debuff",
-                None => "",
-            };
-            format!("{kind} {}{buff}", t.as_str())
-        };
-        match self {
-            EventKind::TapInteraction => "tap interaction".to_string(),
-            EventKind::Swipe(t) => format!("tap {}", t.as_str()),
-            EventKind::Fast(t, b) => moved("fast", *t, b),
-            EventKind::Charged(t, b) => moved("charged", *t, b),
-            EventKind::Shield => "shield".to_string(),
-            EventKind::ShieldSpecial => "shieldSpecial".to_string(),
-            EventKind::Faint => "faint".to_string(),
-            EventKind::SwitchAvailable => "switchAvailable".to_string(),
-            EventKind::FormChange => "formChange".to_string(),
-        }
-    }
-
-    /// Whether the event is a display-only tap event.
-    pub fn is_tap(&self) -> bool {
-        matches!(self, EventKind::TapInteraction | EventKind::Swipe(_))
-    }
-}
-
 /// One value of an event.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {

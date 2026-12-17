@@ -2,11 +2,10 @@
 
 use super::moves::higher_buff_chance;
 use super::{Arena, BuffTarget, Error, Pokemon};
-use crate::gamemaster::Trigger;
 
 impl<'gm> Pokemon<'gm> {
     /// `Reset`: the battle state from the start values before a battle (or a switch): HP, energy, cooldown,
-    /// shields and stat stages come from their start values, the damage window and faint source are cleared. A
+    /// shields and stat stages come from their start values, and the faint source is cleared. A
     /// Pokemon with a form change goes back to its start form, unless this is a switch and the form keeps its
     /// state on a switch (Mimikyu). Then the native stat stages are added and the moves are reset. The error is
     /// `change_form`'s; the fields set before it stay.
@@ -25,7 +24,6 @@ impl<'gm> Pokemon<'gm> {
         self.hp = self.start_hp;
         self.energy = self.start_energy;
         self.cooldown = self.start_cooldown;
-        self.damage_window = 0;
         self.shields = self.starting_shields;
         self.stat_buffs = self.start_stat_buffs;
         self.faint_source = None;
@@ -40,32 +38,6 @@ impl<'gm> Pokemon<'gm> {
         self.apply_stat_buffs(self.native_stat_buffs);
         self.reset_moves_inner(pools, arena);
         Ok(())
-    }
-
-    /// `FullReset`: no start values (full HP, no energy, no cooldown, no start or native stat stages, the
-    /// original form), then `reset`. The starting shields do not change.
-    pub fn full_reset(&mut self, arena: &Arena) -> Result<(), Error> {
-        self.start_hp = self.stats.hp;
-        self.start_energy = 0;
-        self.start_cooldown = 0;
-        self.start_stat_buffs = [0, 0];
-        self.native_stat_buffs = [0, 0];
-        self.start_form_id = Some(self.original_form_id);
-        self.reset(false, arena)
-    }
-
-    /// The form in which a new simulated battle starts: the alternative form when the original form has a
-    /// "battle_start" form change, else the original form.
-    pub fn battle_start_form_id(&self) -> &'gm str {
-        let original = self.form_data(self.original_form_id);
-        match original.and_then(|d| d.form_change.as_ref()) {
-            Some(fc) if fc.trigger == Trigger::BattleStart => fc
-                .alternative_form_id
-                .as_deref()
-                .filter(|id| !id.is_empty())
-                .unwrap_or(self.original_form_id),
-            _ => self.original_form_id,
-        }
     }
 
     /// `ResetMoves`: every pool move against the arena's opponent, the active charged moves in their order of

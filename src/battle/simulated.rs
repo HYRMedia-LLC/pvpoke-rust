@@ -1,8 +1,7 @@
 //! Simulated battles and the player state for Training AI decisions.
 
 use super::{
-    Battle, Error, NoObserver, Observer, Player, StartingValues, TIME_CAP, Venue, Winner,
-    alternative_form,
+    Battle, Error, NoObserver, Observer, Player, TIME_CAP, Venue, Winner, alternative_form,
 };
 use crate::pokemon::Pokemon;
 
@@ -76,8 +75,8 @@ impl Battle {
     }
 
     /// `start`: both Pokemon are reset (slot 0 then 1), a "battle_start" form change applies (Minior's Meteor
-    /// Form), the starting values are recorded, charged move priority is decided (CMP: the Pokemon with the
-    /// higher attack moves first, or both Cramorant), and the turn state is cleared.
+    /// Form), charged move priority is decided (CMP: the Pokemon with the higher attack moves first, or both
+    /// Cramorant), and the turn state is cleared.
     pub(super) fn start<O: Observer>(
         &mut self,
         pk: &mut [Pokemon],
@@ -98,10 +97,6 @@ impl Battle {
                 let arena = self.arena(pk, i);
                 pk[i].change_form(alternative_form(fc), &arena)?;
             }
-            self.starting_values[k] = StartingValues {
-                hp: pk[i].hp,
-                energy: pk[i].energy,
-            };
         }
         self.cell = cell;
         let [a, b] = cell;
@@ -113,7 +108,6 @@ impl Battle {
         self.switch_marked = false;
         self.turns = 1;
         self.last_processed_turn = 0;
-        self.turns_to_win = [0; 2];
         self.queued.clear();
         self.turn_actions.clear();
         self.charged_last_turn = false;

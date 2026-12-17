@@ -9,7 +9,6 @@ mod consistency;
 mod cpm;
 mod damage;
 mod forms;
-mod ivs;
 mod moves;
 mod new;
 mod reset;
@@ -23,9 +22,7 @@ use std::fmt;
 
 pub use cpm::{CPMS, NUM_CPMS, cpm_by_level, cpm_index, level_index};
 pub use forms::FormStats;
-pub use ivs::{IvCombination, IvOrder, IvStat};
 pub use moves::{BuffTarget, Move, MoveId, MoveTags};
-pub use new::legacy_moves;
 pub use slots::{ActiveMoves, ChargedSlots};
 pub(crate) use usage::AlignedUse;
 pub use usage::{MoveUsage, MoveUse, sort_move_uses};
@@ -56,16 +53,6 @@ pub enum ShadowType {
     Normal,
     Shadow,
     Purified,
-}
-
-impl ShadowType {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ShadowType::Normal => "normal",
-            ShadowType::Shadow => "shadow",
-            ShadowType::Purified => "purified",
-        }
-    }
 }
 
 /// A move slot: fast, charged or extra charged.
@@ -246,7 +233,6 @@ pub struct Pokemon<'gm> {
     /// Milliseconds.
     pub cooldown: i32,
     pub start_cooldown: i32,
-    pub damage_window: i32,
     pub shields: i32,
     pub starting_shields: i32,
     /// Attack and defense stages.
@@ -280,16 +266,12 @@ pub struct Pokemon<'gm> {
     pub index: usize,
     pub priority: i32,
     pub has_acted: bool,
-    pub charged_moves_only: bool,
     pub farm_energy: bool,
     pub optimize_move_timing: bool,
     pub is_custom: bool,
-    pub auto_level: bool,
     /// 0 never, 1 bait, 2 always bait.
     pub bait_shields: i32,
     pub faint_source: Option<FaintSource>,
-    /// -1 until the battle logic sets it.
-    pub turns_to_ko: f64,
     /// Shields used so far. The Training AI reads this count.
     pub shields_used: i32,
     /// The ranking weight of the Pokemon as an opponent (default 1).

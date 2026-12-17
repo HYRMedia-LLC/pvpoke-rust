@@ -49,15 +49,6 @@ pub fn mega_multiplier(is_mega_move: bool, mega_level: usize) -> f64 {
         .unwrap_or(1.0)
 }
 
-/// The charge amount of a move in a real-time battle: fast moves and AI players always use full charge, and a
-/// charge of 0 counts as 1.
-pub fn charge_multiplier(charge: f64, is_fast_move: bool, player_is_ai: bool) -> f64 {
-    if is_fast_move || player_is_ai || charge == 0.0 {
-        return 1.0;
-    }
-    charge
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
