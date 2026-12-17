@@ -57,8 +57,6 @@ pub struct Matchup {
     pub opponent: usize,
     pub rating: i32,
     pub score: f64,
-    /// The matchup score. The candidate averages the alternative scores separately.
-    pub alternative_score: f64,
     /// The duration of the last battle of the matchup (ms).
     pub time: i32,
     /// Only in the matrix context.
@@ -319,7 +317,6 @@ impl<'a> Ranker<'a> {
                     opponent: o,
                     rating: poke_rating,
                     score,
-                    alternative_score: score,
                     time: b.duration(),
                     matrix: None,
                     timeline: timeline.events,

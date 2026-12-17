@@ -7,8 +7,6 @@ use crate::pokemon::Pokemon;
 
 /// The weights of 0, 1 and 2 shields in the scenario average.
 const SHIELD_WEIGHTS: [i32; 3] = [4, 4, 1];
-/// The rating at or above which a shield count goes into `min_shields`.
-const WIN_RATING: i32 = 500;
 
 /// The bait and farm flags of a scenario.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,18 +20,6 @@ pub enum ScenarioKind {
     Farm,
 }
 
-impl ScenarioKind {
-    /// PvPoke's name ("BOTH_BAIT", ...).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ScenarioKind::BothBait => "BOTH_BAIT",
-            ScenarioKind::NeitherBait => "NEITHER_BAIT",
-            ScenarioKind::NoBait => "NO_BAIT",
-            ScenarioKind::Farm => "FARM",
-        }
-    }
-}
-
 /// The result of `run_scenario`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scenario {
@@ -44,8 +30,6 @@ pub struct Scenario {
     pub matchups: Vec<i32>,
     /// The weighted average of `matchups`.
     pub average: f64,
-    /// The fewest own shields with a rating of 500 or more; 3 when none.
-    pub min_shields: i32,
 }
 
 /// The four scenarios of the last `evaluate_matchup` (`decide_action` reads `no_bait`).
@@ -111,7 +95,6 @@ impl Ai<'_> {
 
         let mut matchups = Vec::with_capacity(((saved[0].0 + 1) * (saved[1].0 + 1)) as usize);
         let (mut total_weight, mut weighted_sum) = (0, 0);
-        let mut min_shields = 3;
         s.rng = b.rng.take();
         let played = (|| -> Result<(), Error> {
             for i in 0..=saved[0].0 {
@@ -124,9 +107,6 @@ impl Ai<'_> {
                     let weight = SHIELD_WEIGHTS[i as usize] * SHIELD_WEIGHTS[n as usize];
                     total_weight += weight;
                     weighted_sum += rating * weight;
-                    if rating >= WIN_RATING && i < min_shields {
-                        min_shields = i;
-                    }
                 }
             }
             Ok(())
@@ -161,7 +141,6 @@ impl Ai<'_> {
             kind,
             matchups,
             average,
-            min_shields,
         })
     }
 }

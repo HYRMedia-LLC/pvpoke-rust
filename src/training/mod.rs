@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use crate::{battle, pokemon};
 pub use ai::{Ai, calculate_potential_damage};
-pub use decide::{SwitchPower, protect_switch_options, switch_weight};
+pub use decide::{protect_switch_options, switch_weight};
 pub use scenario::{Scenario, ScenarioKind, Scenarios};
 
 /// An error of the Training AI.
@@ -122,17 +122,6 @@ pub enum Tactic {
 }
 
 impl Tactic {
-    /// PvPoke's name ("DEFAULT", "SWITCH_BASIC", ...).
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Tactic::Default => "DEFAULT",
-            Tactic::SwitchBasic => "SWITCH_BASIC",
-            Tactic::SwitchFarm => "SWITCH_FARM",
-            Tactic::BaitShields => "BAIT_SHIELDS",
-            Tactic::Farm => "FARM",
-        }
-    }
-
     /// Whether the name contains "SWITCH".
     pub fn is_switch(self) -> bool {
         matches!(self, Tactic::SwitchBasic | Tactic::SwitchFarm)
@@ -141,18 +130,14 @@ impl Tactic {
 
 /// One entry of aiArchetypes.json: the settings of one difficulty level. Entry i is level i (0 Novice, 1 Rival,
 /// 2 Elite, 3 Champion). With given teams only `energy_guess_range`, `reaction_time` and `strategies` change
-/// the AI; `charged_move_count` and `iv_combo_range` are for generated rosters, `move_guess_certainty` is not
-/// used.
+/// the AI.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Archetype {
     pub name: String,
     pub level: i32,
-    pub charged_move_count: i32,
     pub energy_guess_range: i32,
-    pub move_guess_certainty: i32,
     /// Turns.
     pub reaction_time: i32,
-    pub iv_combo_range: i32,
     pub strategies: Vec<Strategy>,
 }
 
@@ -187,19 +172,27 @@ pub fn parse_archetypes(b: &[u8]) -> Result<Vec<Archetype>, Error> {
     }
     Ok(file
         .into_iter()
-        .map(|a| Archetype {
-            name: a.name,
-            level: a.level,
-            charged_move_count: a.charged_move_count,
-            energy_guess_range: a.energy_guess_range,
-            move_guess_certainty: a.move_guess_certainty,
-            reaction_time: a.reaction_time,
-            iv_combo_range: a.iv_combo_range,
-            strategies: a
-                .strategies
-                .iter()
-                .filter_map(|s| Strategy::parse(s))
-                .collect(),
+        .map(|a| {
+            let ArchetypeFile {
+                name,
+                level,
+                charged_move_count: _,
+                energy_guess_range,
+                move_guess_certainty: _,
+                reaction_time,
+                iv_combo_range: _,
+                strategies,
+            } = a;
+            Archetype {
+                name,
+                level,
+                energy_guess_range,
+                reaction_time,
+                strategies: strategies
+                    .iter()
+                    .filter_map(|s| Strategy::parse(s))
+                    .collect(),
+            }
         })
         .collect())
 }
