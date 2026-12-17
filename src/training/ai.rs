@@ -1,9 +1,7 @@
 //! The AI: the strategy of a matchup (`evaluate_matchup`), `process_strategy` and
 //! `calculate_potential_damage`.
 
-use super::{
-    Archetype, Error, Scenario, ScenarioKind, Scenarios, Strategy, Tactic, hp_ratio, round_half_up,
-};
+use super::{Archetype, Error, ScenarioKind, Scenarios, Strategy, Tactic, hp_ratio, round_half_up};
 use crate::battle::{Battle, Weighted, choose_option};
 use crate::pokemon::Pokemon;
 
@@ -358,16 +356,4 @@ pub fn calculate_potential_damage(
         }
     }
     Ok(best)
-}
-
-/// The scenario of a kind, for a caller that reads one.
-impl Scenarios {
-    pub fn get(&self, kind: ScenarioKind) -> &Scenario {
-        match kind {
-            ScenarioKind::BothBait => &self.both_bait,
-            ScenarioKind::NeitherBait => &self.neither_bait,
-            ScenarioKind::NoBait => &self.no_bait,
-            ScenarioKind::Farm => &self.farm,
-        }
-    }
 }
