@@ -33,6 +33,7 @@ fn matches(ratings: &[(f64, f64)]) -> Vec<Match> {
 #[test]
 fn unbounded_row_score() {
     let board = Board {
+        workers: 1,
         rows: 3,
         targets: &[0, 1],
         weights: &[1.0, 1.0],
@@ -94,6 +95,7 @@ fn unbounded_row_score() {
 #[test]
 fn cutoff_reads_the_row_at_the_target_index() {
     let board = Board {
+        workers: 1,
         rows: 3,
         targets: &[1, 2],
         weights: &[1.0, 1.0],
@@ -132,6 +134,7 @@ fn scoring_passes_by_cup() {
         assert_eq!(iterations(cup), want, "cup {cup}");
     }
     let board = Board {
+        workers: 1,
         rows: 2,
         targets: &[0, 1],
         weights: &[1.0, 1.0],
@@ -165,4 +168,67 @@ fn overall_score_examples() {
     let s = overall_score([50.0, 60.0, 55.0, 58.0, 70.0], 72.0);
     assert!((s - 64.91401615194006).abs() <= 1e-12, "low rule {s}");
     assert_eq!(floor_tenth(s), 64.9);
+}
+
+#[test]
+fn parallel_rows_match_the_serial_battles_and_scores() {
+    use super::{Config, MoveSelectMode, RunOptions, Setup, lists, serial};
+    use crate::gamemaster::{GameMaster, rankings};
+
+    let gm = GameMaster::parse(include_bytes!("../../data/gamemaster.json")).unwrap();
+    let mut cfg = Config::new(1500, gm.cup_by_name("all").unwrap().clone());
+    cfg.species = Some(
+        [
+            "aegislash_shield",
+            "altaria",
+            "azumarill",
+            "blastoise",
+            "charizard",
+            "cramorant",
+            "dragonite",
+            "gengar",
+            "machamp",
+            "mimikyu",
+            "minior_core",
+            "morpeko_full_belly",
+            "registeel",
+            "swampert",
+            "venusaur",
+            "wigglytuff",
+        ]
+        .map(String::from)
+        .into(),
+    );
+    let registeel = br#"[{
+        "speciesId":"registeel",
+        "moves":{
+            "fastMoves":[{"moveId":"LOCK_ON"}],
+            "chargedMoves":[{"moveId":"FOCUS_BLAST"},{"moveId":"ZAP_CANNON"}]
+        }
+    }]"#;
+    cfg.ranking_data = Some(rankings(registeel).unwrap());
+
+    let compare = |cfg: &Config| {
+        let setup = Setup::new(&gm, cfg).unwrap();
+        let run = |workers| {
+            let lists = lists::build(&gm, &setup, cfg).unwrap();
+            serial::rank(&setup, lists, RunOptions { matrix: true }, workers).unwrap()
+        };
+        let expected = run(1);
+        let actual = run(3);
+        assert_eq!(actual.real_cells, expected.real_cells);
+        assert_eq!(actual.scenarios.len(), expected.scenarios.len());
+        for (a, b) in actual.scenarios.iter().zip(&expected.scenarios) {
+            assert_eq!(a.slug, b.slug);
+            assert_eq!(a.matrix, b.matrix, "{}", a.slug);
+            assert_eq!(a.entries, b.entries, "{}", a.slug);
+        }
+    };
+    compare(&cfg);
+    cfg.cup.filter_targets = true;
+    cfg.all_overall =
+        Some(rankings(br#"[{"speciesId":"charizard"},{"speciesId":"minior_core"}]"#).unwrap());
+    compare(&cfg);
+    cfg.move_select_mode = MoveSelectMode::Auto;
+    compare(&cfg);
 }

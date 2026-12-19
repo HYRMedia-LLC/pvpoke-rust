@@ -75,7 +75,8 @@ pub(super) struct CellScratch<'gm> {
 }
 
 /// Set both slots, then simulate the battle in force mode. Auto mode gives
-/// each side a neutral rating. Both modes calculate move usage.
+/// each side a neutral rating. On a private list, the worker can skip
+/// target usage when no later row will read it.
 pub(super) fn play_cell<'gm>(
     b: &mut Battle,
     pk: &mut [Pokemon<'gm>],
@@ -83,6 +84,7 @@ pub(super) fn play_cell<'gm>(
     sc: &Scenario,
     mode: MoveSelectMode,
     s: &mut CellScratch<'gm>,
+    target_usage: bool,
 ) -> Result<Ratings, Error> {
     b.set_new_pokemon(pk, i, 0)?;
     b.set_new_pokemon(pk, t, 1)?;
@@ -119,7 +121,12 @@ pub(super) fn play_cell<'gm>(
     }
 
     side_usage(b, pk, (i, t), 0, s)?;
-    side_usage(b, pk, (t, i), 1, s)?;
+    if target_usage {
+        side_usage(b, pk, (t, i), 1, s)?;
+    } else {
+        s.aligned[1].clear();
+        s.no_extra[1] = false;
+    }
     Ok(r)
 }
 
@@ -307,7 +314,7 @@ pub(super) struct Cells<'a, 'gm> {
 }
 
 impl Cells<'_, '_> {
-    fn play(&mut self, i: usize, t: usize) -> Result<Cell<'_>, Error> {
+    pub fn play(&mut self, i: usize, t: usize, target_usage: bool) -> Result<Cell<'_>, Error> {
         let ratings = play_cell(
             self.battle,
             self.list,
@@ -315,6 +322,7 @@ impl Cells<'_, '_> {
             self.scenario,
             self.mode,
             self.scratch,
+            target_usage,
         )?;
         Ok(Cell {
             ratings,
@@ -350,7 +358,11 @@ impl<'s> Commit<'s> {
     }
 
     /// Read the name before the row starts. A previous battle can change it.
-    pub fn row(&mut self, cells: &mut Cells) -> Result<(), Error> {
+    pub fn row(
+        &mut self,
+        cells: &mut Cells,
+        prepared: &mut super::parallel::PreparedRow,
+    ) -> Result<(), Error> {
         let species_name = cells.list[self.rows.len()].species_name.to_string();
         let shape = self.shape;
         let (i, n) = (self.rows.len(), shape.rows());
@@ -379,7 +391,10 @@ impl<'s> Commit<'s> {
                 read += len;
                 continue;
             }
-            let c = cells.play(i, t)?;
+            let c = match prepared.take(j) {
+                Some(cell) => cell,
+                None => cells.play(i, t, true)?,
+            };
             self.played += 1;
             matches.push(Match::new(j, c.ratings));
             sum += c.ratings.adj;

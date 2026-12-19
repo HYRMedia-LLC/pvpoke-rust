@@ -5,6 +5,21 @@ use super::{Arena, BuffTarget, Error, Pokemon};
 use crate::gamemaster::Trigger;
 
 impl<'gm> Pokemon<'gm> {
+    /// The ranker must play these matchups in order. A form change can
+    /// replace moves. The Aegislash and Zap Cannon rules below can also
+    /// change move properties that survive the next reset.
+    pub(crate) fn reset_changes_form_or_moves(&self) -> bool {
+        let has = |id| {
+            self.charged_moves
+                .iter()
+                .flatten()
+                .any(|m| self.mv(m).id() == id)
+        };
+        self.form_change.is_some()
+            || self.is_aegislash_shield()
+            || (has("FOCUS_BLAST") && has("ZAP_CANNON"))
+    }
+
     /// `Reset`: the battle state from the start values before a battle (or a switch): HP, energy, cooldown,
     /// shields and stat stages come from their start values, the damage window and faint source are cleared. A
     /// Pokemon with a form change goes back to its start form, unless this is a switch and the form keeps its

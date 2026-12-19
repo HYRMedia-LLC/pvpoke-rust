@@ -1,11 +1,12 @@
 //! Rank the Pokemon in a cup with PvPoke's scenario and overall scoring rules.
-//! Each run shares one battle and one list across all scenarios. A battle can
-//! change a Pokemon's form and moves before its next matchup.
+//! A battle can change a Pokemon's form and moves before its next matchup.
+//! These battles run in order. Large cups can run independent battles in parallel.
 
 mod lists;
 mod matchups;
 mod output;
 mod overall;
+mod parallel;
 mod pipeline;
 mod rows;
 mod score;
@@ -65,8 +66,8 @@ pub struct Config {
     /// moves of its entries, gives their weights and the editor scores of the overall ranking.
     pub overrides: Vec<OverrideSet>,
     pub move_select_mode: MoveSelectMode,
-    /// Keeps only these species of the cup's Pokemon list and targets; `None` = every Pokemon of the cup. An
-    /// empty list, or ids of no eligible Pokemon, rank nothing (`Error::EmptyRanking`).
+    /// Build the roster and select moves only for these species. `None` selects the full cup.
+    /// An empty list or a list with no eligible Pokemon gives `Error::EmptyRanking`.
     pub species: Option<Vec<String>>,
 }
 
@@ -199,7 +200,8 @@ pub fn run<'gm>(
 ) -> Result<RunResult<'gm>, Error> {
     let setup = Setup::new(gm, cfg)?;
     let lists = lists::build(gm, &setup, cfg)?;
-    serial::rank(&setup, lists, opt)
+    let workers = parallel::workers(lists.list.len(), lists.targets.len());
+    serial::rank(&setup, lists, opt, workers)
 }
 
 /// The species that a run can rank, in the same order as the run's Pokemon list.
