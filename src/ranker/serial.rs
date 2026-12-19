@@ -8,6 +8,7 @@ pub(super) fn rank<'gm>(
     setup: &Setup,
     Lists { mut list, targets }: Lists<'gm>,
     opt: RunOptions,
+    workers: usize,
 ) -> Result<RunResult<'gm>, Error> {
     let shape = Shape::new(&list, targets);
     let weights: Vec<_> = shape
@@ -17,6 +18,7 @@ pub(super) fn rank<'gm>(
         .collect();
     let board = Board {
         rows: list.len(),
+        workers,
         targets: &shape.targets,
         weights: &weights,
     };
@@ -32,8 +34,12 @@ pub(super) fn rank<'gm>(
             scratch: &mut scratch,
         };
         let mut commit = Commit::new(&shape, scenario);
-        for _ in 0..shape.rows() {
-            commit.row(&mut cells)?;
+        if workers > 1 {
+            super::parallel::play(setup, &shape, &mut cells, &mut commit, workers)?;
+        } else {
+            for _ in 0..shape.rows() {
+                commit.row(&mut cells, &mut Default::default())?;
+            }
         }
         result.real_cells += commit.played;
         // Scoring reorders the matches. Keep the matrix in target order.

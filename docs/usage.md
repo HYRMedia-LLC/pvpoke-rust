@@ -25,11 +25,15 @@ A battle changes the HP, energy, moves, and forms in your list.
 
 Create a `ranker::Config` with the CP limit and cup.
 The example limits `species` to Venusaur and Charizard and selects the `closers` scenario by name.
+The ranker builds the roster and selects moves only for the specified species.
+It ignores errors in ranking entries for other species.
 The two ratings apply only to this pair.
 Set `ranking_data` to `Some(Vec::new())` to select moves without a previous ranking.
 The default mode requires this field. Use `gamemaster::rankings` to read an existing ranking instead.
 
 Call `ranker::run` to get one result per scenario.
+For large cups, the ranker uses up to 32 worker threads, subject to the available CPU count.
+Each worker has a copy of the roster. Battles that can change forms or move properties run in sequence.
 Set `RunOptions::matrix` to keep the matchup ratings in target order.
 For an overall ranking, supply all five scenarios and call `ranker::pipeline`.
 The required slugs are `leads`, `closers`, `switches`, `chargers`, and `attackers`.

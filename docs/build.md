@@ -13,6 +13,17 @@ Cargo downloads the crates in [Cargo.lock](../Cargo.lock) on the first build.
 The example includes the full [PvPoke game master](../data/gamemaster.json) at compile time.
 You can run the compiled example offline.
 
+## Measure ranking time
+
+```sh
+cargo run --locked --release --example benchmark
+```
+
+The [benchmark](../examples/benchmark.rs) loads the game master once.
+It measures the time for `ranker::run` with the matchup matrix enabled.
+It reports the median for the two-species example and for the full Great League cup.
+Use the same computer and game master for each comparison.
+
 ## Check a change
 
 ```sh

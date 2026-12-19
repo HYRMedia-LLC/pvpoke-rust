@@ -6,7 +6,7 @@
 mod filter;
 mod overrides;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 pub use overrides::override_moveset;
@@ -94,6 +94,18 @@ pub fn filtered_list<'gm>(
     cup: Option<&Cup>,
     o: &ListOptions,
 ) -> Result<Vec<Pokemon<'gm>>, Error> {
+    filtered_species(gm, arena, cup, o, None)
+}
+
+/// Apply the ranker's species selection before building stats and move pools.
+pub(crate) fn filtered_species<'gm>(
+    gm: &'gm GameMaster,
+    arena: &Arena,
+    cup: Option<&Cup>,
+    o: &ListOptions,
+    species: Option<&[String]>,
+) -> Result<Vec<Pokemon<'gm>>, Error> {
+    let selected = species.map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
     let c = Checks::new(gm, arena, cup, o);
 
     // The first ranking entry of each species.
@@ -102,9 +114,19 @@ pub fn filtered_list<'gm>(
         rank_index.entry(&r.species_id).or_insert(i);
     }
 
-    let mut list = Vec::with_capacity(256);
+    let mut list = Vec::with_capacity(selected.as_ref().map_or(256, HashSet::len));
     for data in &gm.pokemon {
-        let Some(mut p) = c.check(data, true)? else {
+        // Match Pokemon::new's species ID, including entries with an "_xl" alias.
+        let normalized;
+        let mut id = data.species_id.as_str();
+        if id.contains("_xl") {
+            normalized = id.replacen("_xl", "", 1);
+            id = &normalized;
+        }
+        if selected.as_ref().is_some_and(|ids| !ids.contains(id)) {
+            continue;
+        }
+        let Some(mut p) = c.check(data, id)? else {
             continue;
         };
         p.weight_modifier = 1.0;
@@ -166,11 +188,10 @@ impl<'a, 'gm> Checks<'a, 'gm> {
     /// Whether the list keeps the gamemaster entry: the Pokemon when it does. The checks of the entry alone
     /// run first, so an entry that they decide is not built. Else the Pokemon is built (`new` at index 0, then
     /// `initialize(true)`) and the other checks run on it.
-    fn check(&self, data: &'gm PokemonData, build: bool) -> Result<Option<Pokemon<'gm>>, Error> {
-        let id = data.species_id.replacen("_xl", "", 1);
-        if let Some(d) = self.gm.pokemon_by_id(&id) {
-            let (kept, decided) = self.of_entry(d, &id);
-            if decided && (!kept || !build) {
+    fn check(&self, data: &'gm PokemonData, id: &str) -> Result<Option<Pokemon<'gm>>, Error> {
+        if let Some(d) = self.gm.pokemon_by_id(id) {
+            let (kept, decided) = self.of_entry(d, id);
+            if decided && !kept {
                 return Ok(None);
             }
         }

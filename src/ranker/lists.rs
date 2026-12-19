@@ -1,7 +1,9 @@
 //! The Pokemon list and targets for one cup.
 
+use std::collections::HashMap;
+
 use super::{Config, Error, Lists, MoveSelectMode, Setup};
-use crate::gamemaster::{GameMaster, RankingEntry};
+use crate::gamemaster::GameMaster;
 use crate::roster::{self, ListOptions};
 
 /// An overall score below this marks a low performer.
@@ -30,69 +32,41 @@ pub(super) fn build<'gm>(
         overrides: force.then_some(setup.overrides.as_slice()),
         ..ListOptions::default()
     };
-    let built = roster::filtered_list(gm, &arena, Some(cup), &opts)?;
-    let ids: Vec<String> = built.iter().map(|p| p.species_id.clone()).collect();
-
-    // Indexes into `built`.
-    let mut list: Vec<usize> = (0..built.len()).collect();
-    let mut targets: Vec<usize> = list.clone();
-    if force {
-        let low = low_pokemon(all.unwrap_or_default());
-        if cup.filter_targets {
-            targets.retain(|&k| !low.contains(&ids[k].as_str()));
-        }
-        if cup.exclude_low_pokemon && all.is_some() {
-            for lp in &low {
-                if setup.is_custom() {
-                    remove_first(&mut list, |k| ids[k] == *lp);
-                }
-                remove_first(&mut targets, |k| ids[k] == *lp);
-            }
-        }
-    }
-    if let Some(species) = &cfg.species {
-        let keep = |k: &usize| species.contains(&ids[*k]);
-        list.retain(keep);
-        if force {
-            targets.retain(keep);
-        } else {
-            targets.clone_from(&list);
-        }
+    let mut list = roster::filtered_species(gm, &arena, Some(cup), &opts, cfg.species.as_deref())?;
+    let mut targets = Vec::with_capacity(list.len());
+    if !force || !(cup.filter_targets || cup.exclude_low_pokemon) || all.is_none() {
+        targets.extend(0..list.len());
+        return Ok(Lists { list, targets });
     }
 
-    // The targets are a subset of the list: each one becomes a list index.
-    let targets = targets
-        .iter()
-        .map(|t| {
-            list.iter()
-                .position(|k| k == t)
-                .expect("every target is in the Pokemon list")
-        })
-        .collect();
-    let mut keep = vec![false; built.len()];
-    for &k in &list {
-        keep[k] = true;
-    }
-    let list = built
-        .into_iter()
-        .zip(keep)
-        .filter_map(|(p, k)| k.then_some(p))
-        .collect();
-    Ok(Lists { list, targets })
-}
-
-/// `lowPokemon`: the species of the entries with a score below 70, in file order.
-fn low_pokemon(entries: &[RankingEntry]) -> Vec<&str> {
-    entries
+    // Each low score removes the first remaining occurrence of that ID. A
+    // target filter removes all occurrences, including duplicate IDs.
+    let mut low = HashMap::new();
+    for entry in all
+        .unwrap_or_default()
         .iter()
         .filter(|e| e.score < LOW_SCORE_CUTOFF)
-        .map(|e| e.species_id.as_str())
-        .collect()
-}
-
-/// Removes the first element that matches.
-fn remove_first(v: &mut Vec<usize>, matches: impl Fn(usize) -> bool) {
-    if let Some(i) = v.iter().position(|&k| matches(k)) {
-        v.remove(i);
+    {
+        *low.entry(entry.species_id.as_str()).or_insert(0usize) += 1;
     }
+    let mut index = 0;
+    list.retain(|p| {
+        if let Some(count) = low.get_mut(p.species_id.as_str()) {
+            let exclude = cup.exclude_low_pokemon && *count > 0;
+            if exclude {
+                *count -= 1;
+                if setup.is_custom() {
+                    return false;
+                }
+            }
+            if exclude || cup.filter_targets {
+                index += 1;
+                return true;
+            }
+        }
+        targets.push(index);
+        index += 1;
+        true
+    });
+    Ok(Lists { list, targets })
 }

@@ -2,6 +2,7 @@
 
 use super::matchups::select_key_matchups;
 use super::output::{MatchupOut, MovesOut, Moveset, RankEntry};
+use super::parallel::map_rows;
 use super::rows::{Match, Row};
 use super::{Error, ScenarioResult, Setup};
 use crate::gamemaster::Scenario;
@@ -63,6 +64,7 @@ impl RowScore {
 /// The shape of the scoring: the number of rows, the list index of each target and its weight modifier.
 pub(super) struct Board<'a> {
     pub rows: usize,
+    pub workers: usize,
     pub targets: &'a [usize],
     pub weights: &'a [f64],
 }
@@ -230,11 +232,9 @@ pub(super) fn score_passes(
         .collect();
     for n in 0..iterations {
         let best = best_of(&scores);
-        scores = rows
-            .iter_mut()
-            .enumerate()
-            .map(|(i, r)| score_row(board, i, &mut r.matches, &scores, n, best, switches))
-            .collect::<Result<_, _>>()?;
+        scores = map_rows(rows, board.workers, |i, row| {
+            score_row(board, i, &mut row.matches, &scores, n, best, switches)
+        })?;
     }
     Ok(scores)
 }
@@ -360,8 +360,7 @@ pub(super) fn finish<'gm>(
             .collect()
     };
 
-    let mut ranked = Vec::with_capacity(rows.len());
-    for (i, mut row) in rows.into_iter().enumerate() {
+    let mut ranked = map_rows(&mut rows, board.workers, |i, row| {
         let p = &list[i];
         let moveset = moveset(setup, p)?;
         let mut score = scores[i];
@@ -374,11 +373,11 @@ pub(super) fn finish<'gm>(
             };
         }
         let (matchups, counters) = select_key_matchups(&mut row.matches, bidoof);
-        ranked.push((
+        Ok((
             score,
             RankEntry {
                 species_id: p.species_id.clone(),
-                species_name: row.species_name,
+                species_name: std::mem::take(&mut row.species_name),
                 rating: row.rating,
                 matchups: out_of(&matchups),
                 counters: out_of(&counters),
@@ -386,8 +385,8 @@ pub(super) fn finish<'gm>(
                 moveset,
                 score: None,
             },
-        ));
-    }
+        ))
+    })?;
 
     // Sort the rankings from best to worst, then scale the scores to 100.
     sort_desc_by_key(&mut ranked, |(s, _)| s.key());
