@@ -9,6 +9,7 @@ Compare the two Pokémon with no shields or initial energy.
 ## How to get to it (user POV)
 
 Run `cargo run --locked --example battle`. The example calls `ranker::run` with the two species and the `closers` scenario.
+Large cups can rank independent matchups in parallel. Measure ranking time with `cargo run --locked --release --example benchmark` (`examples/benchmark.rs`).
 
 ## Driving it with scripts/verify.sh
 

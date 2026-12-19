@@ -232,3 +232,49 @@ fn parallel_rows_match_the_serial_battles_and_scores() {
     cfg.move_select_mode = MoveSelectMode::Auto;
     compare(&cfg);
 }
+
+#[test]
+fn run_uses_parallel_workers_above_the_cell_threshold() {
+    use super::{Config, RunOptions, Setup, lists, parallel, pokemon_list, run, serial};
+    use crate::gamemaster::GameMaster;
+
+    assert_eq!(parallel::workers(63, 63), 1);
+    let workers = parallel::workers(64, 64);
+    assert!(workers >= 1);
+    if std::thread::available_parallelism().map_or(1, usize::from) > 1 {
+        assert!(workers > 1, "64x64 cells should use more than one worker");
+    }
+
+    let gm = GameMaster::parse(include_bytes!("../../data/gamemaster.json")).unwrap();
+    let mut cfg = Config::new(1500, gm.cup_by_name("all").unwrap().clone());
+    cfg.ranking_data = Some(Vec::new());
+    cfg.species = Some(
+        pokemon_list(&gm, &cfg)
+            .unwrap()
+            .into_iter()
+            .take(64)
+            .collect(),
+    );
+    cfg.scenarios = Some(vec![
+        gm.ranking_scenarios
+            .iter()
+            .find(|s| s.slug == "closers")
+            .unwrap()
+            .clone(),
+    ]);
+
+    let actual = run(&gm, &cfg, RunOptions { matrix: true }).unwrap();
+    let setup = Setup::new(&gm, &cfg).unwrap();
+    let expected = serial::rank(
+        &setup,
+        lists::build(&gm, &setup, &cfg).unwrap(),
+        RunOptions { matrix: true },
+        1,
+    )
+    .unwrap();
+    assert_eq!(actual.real_cells, expected.real_cells);
+    assert_eq!(actual.scenarios.len(), 1);
+    assert_eq!(actual.scenarios[0].entries.len(), 64);
+    assert_eq!(actual.scenarios[0].matrix, expected.scenarios[0].matrix);
+    assert_eq!(actual.scenarios[0].entries, expected.scenarios[0].entries);
+}
