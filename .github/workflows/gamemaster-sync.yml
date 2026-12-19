@@ -43,6 +43,8 @@ jobs:
           sha=$(jq -er .commit data/SOURCE.json)
           prs=$(gh pr list --state all --head "sync/gamemaster-${sha:0:12}" --json number --jq length)
           if [[ "$prs" == 0 ]]; then echo "sha=$sha" >> "$GITHUB_OUTPUT"; fi
+      - run: rustup toolchain install
+        if: steps.update.outputs.sha != ''
       - id: checks
         if: steps.update.outputs.sha != ''
         continue-on-error: true
