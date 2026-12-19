@@ -58,7 +58,6 @@ impl<'gm> Pokemon<'gm> {
             start_energy: 0,
             cooldown: 0,
             start_cooldown: 0,
-            damage_window: 0,
             shields: 0,
             starting_shields: 0,
             stat_buffs: [0, 0],
@@ -82,14 +81,11 @@ impl<'gm> Pokemon<'gm> {
             index,
             priority: 0,
             has_acted: false,
-            charged_moves_only: false,
             farm_energy: false,
             optimize_move_timing: true,
             is_custom: false,
-            auto_level: false,
             bait_shields: 1,
             faint_source: None,
-            turns_to_ko: -1.0,
             shields_used: 0,
             weight_modifier: 1.0,
             overall: 0.0,
@@ -233,18 +229,6 @@ impl<'gm> Pokemon<'gm> {
             None => self.gm.pokemon_by_id(id),
         }
     }
-}
-
-/// Legacy moves in the game master plus any RETURN and FRUSTRATION added at this CP.
-pub fn legacy_moves(data: &PokemonData, cp: i32) -> Vec<&str> {
-    let mut list: Vec<&str> = data.legacy_moves.iter().map(String::as_str).collect();
-    if data.has_tag("shadoweligible") && data.level25_cp.is_some_and(|c| c > 0 && c <= cp) {
-        list.push("RETURN");
-    }
-    if data.has_tag("shadow") {
-        list.push("FRUSTRATION");
-    }
-    list
 }
 
 /// A data id, `None` when absent or empty.

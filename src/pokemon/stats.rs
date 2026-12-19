@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use super::{Arena, CPMS, Error, Ivs, Move, MoveSlot, NUM_CPMS, Pokemon, ShadowType};
-use crate::damage::{SHADOW_ATK, SHADOW_DEF, STAB, Type};
+use crate::damage::{SHADOW_ATK, SHADOW_DEF, STAB};
 
 /// The CP before the floor: ((atk * sqrt(def)) * sqrt(hp)) * cpm^2 / 10, with the IVs added to the stats.
 pub(crate) fn cp_value(atk: f64, def: f64, hp: f64, ivs: Ivs, cpm: f64) -> f64 {
@@ -26,11 +26,6 @@ impl<'gm> Pokemon<'gm> {
         } else {
             1.0
         }
-    }
-
-    /// The multiplier of an attack of type t against this Pokemon (1 for `Type::None`).
-    pub fn type_effectiveness(&self, t: Type) -> f64 {
-        t.index().map_or(1.0, |i| self.type_eff[i])
     }
 
     /// The CP for a CP multiplier and IVs.
@@ -130,7 +125,7 @@ impl<'gm> Pokemon<'gm> {
         }
 
         let max_cp = arena.cp;
-        let is_default = self.level == 40.0 && self.ivs == Ivs::default() && !self.auto_level;
+        let is_default = self.level == 40.0 && self.ivs == Ivs::default();
         if (defaults && !self.is_custom) || (self.cp > max_cp && is_default) {
             if max_cp == 10000 {
                 self.ivs = Ivs {
@@ -221,20 +216,6 @@ impl<'gm> Pokemon<'gm> {
     /// Sets the shield count the Pokemon starts a battle with (the next reset copies it).
     pub fn set_shields(&mut self, n: i32) {
         self.starting_shields = n;
-    }
-
-    /// Sets the HP the Pokemon starts a battle with, at most its maximum HP; 0 means full HP.
-    pub fn set_start_hp(&mut self, hp: i32) {
-        self.start_hp = if hp == 0 {
-            self.stats.hp
-        } else {
-            hp.min(self.stats.hp)
-        };
-    }
-
-    /// Sets the energy the Pokemon starts a battle with, at most 100.
-    pub fn set_start_energy(&mut self, energy: i32) {
-        self.start_energy = energy.min(100);
     }
 
     /// `SetShadowType`: shadow as `set_shadow`; normal and purified reset the multipliers and, when the name

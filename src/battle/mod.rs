@@ -17,7 +17,6 @@ mod action;
 mod dp;
 mod dp_queue;
 mod logic;
-mod margin;
 mod plan;
 mod player;
 mod players;
@@ -97,13 +96,6 @@ impl From<pokemon::Error> for Error {
     }
 }
 
-/// The HP and energy of a Pokemon when the battle starts.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct StartingValues {
-    pub hp: i32,
-    pub energy: i32,
-}
-
 /// The winner of a battle: the slot of the Pokemon with the higher battle rating, `None` for a tie (the other
 /// fields are then zero except `rating`). `shields` is the shield count of the Pokemon in slot 0, whichever
 /// Pokemon won (PvPoke's winner block).
@@ -164,8 +156,6 @@ pub struct Battle {
     round_shield_used: bool,
     /// An "hp" form change of this turn (its animation pauses both Pokemon).
     round_form_animation: bool,
-    turns_to_win: [i32; 2],
-    starting_values: [StartingValues; 2],
     /// The display time of the timeline (ms) and whether the switch marker was shown.
     display_time: i32,
     switch_marked: bool,
@@ -235,8 +225,6 @@ impl Battle {
             round_charged_move_used: 0,
             round_shield_used: false,
             round_form_animation: false,
-            turns_to_win: [0; 2],
-            starting_values: [StartingValues::default(); 2],
             display_time: 0,
             switch_marked: false,
             duration: 0,
@@ -289,27 +277,6 @@ impl Battle {
     #[inline(always)]
     pub(crate) fn damage(&mut self, pk: &[Pokemon], a: usize, d: usize, m: MoveId) -> i32 {
         pk[a].damage_to(m, &pk[d].defender(), &self.league_of(a))
-    }
-
-    /// `SetCP`: the CP limit; the Pokemon in the slots are initialized for it.
-    pub fn set_cp(&mut self, pk: &mut [Pokemon], cp: i32) -> Result<(), Error> {
-        self.cp = cp;
-        self.initialize_slots(pk)
-    }
-
-    /// `SetLevelCap`: the level cap; the Pokemon in the slots are initialized again. A cup with a level cap
-    /// sets it.
-    pub fn set_level_cap(&mut self, pk: &mut [Pokemon], level_cap: f64) -> Result<(), Error> {
-        self.level_cap = level_cap;
-        self.initialize_slots(pk)
-    }
-
-    fn initialize_slots(&mut self, pk: &mut [Pokemon]) -> Result<(), Error> {
-        for i in self.slots.into_iter().flatten() {
-            let arena = self.arena(pk, i);
-            pk[i].initialize_at_cp(&arena)?;
-        }
-        Ok(())
     }
 
     /// Empties both slots (for a new list).
@@ -379,11 +346,6 @@ impl Battle {
         self.duration
     }
 
-    /// For each slot, the turn after which that Pokemon fainted (0 when it did not).
-    pub fn turns_to_win(&self) -> [i32; 2] {
-        self.turns_to_win
-    }
-
     /// The battle ratings of the last battle.
     pub fn battle_ratings(&self) -> [i32; 2] {
         self.battle_ratings
@@ -392,16 +354,6 @@ impl Battle {
     /// The winner of the last battle.
     pub fn winner(&self) -> Winner {
         self.winner
-    }
-
-    /// The HP and energy of both Pokemon at the start of the last battle.
-    pub fn starting_values(&self) -> [StartingValues; 2] {
-        self.starting_values
-    }
-
-    /// Whether charged move priority applies in the last battle.
-    pub fn use_priority(&self) -> bool {
-        self.use_priority
     }
 }
 

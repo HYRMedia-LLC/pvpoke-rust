@@ -27,7 +27,6 @@ impl Battle {
         for side in 0..2 {
             let p = &mut pk[self.cell[side]];
             p.cooldown = (p.cooldown - TURN_MS).max(0);
-            p.charged_moves_only = false;
             if new_turn {
                 p.has_acted = false;
             }
@@ -51,25 +50,22 @@ impl Battle {
                 if pk[p].hp > 0 && pk[o].hp > 0 {
                     let valid = match self.actions[ai].kind {
                         ActionKind::Fast => {
-                            let valid = !pk[p].charged_moves_only;
-                            if valid {
-                                *cooldown += pk[p].mv(fast_of(&pk[p])).cooldown();
-                                if O::EVENTS {
-                                    let tap = vec![Value::Int(2), Value::Int(0)];
-                                    let kind = EventKind::TapInteraction;
-                                    self.push_event(
-                                        pk,
-                                        obs,
-                                        kind,
-                                        "Tap",
-                                        pk[p].index,
-                                        self.time,
-                                        tap,
-                                        true,
-                                    );
-                                }
+                            *cooldown += pk[p].mv(fast_of(&pk[p])).cooldown();
+                            if O::EVENTS {
+                                let tap = vec![Value::Int(2), Value::Int(0)];
+                                let kind = EventKind::TapInteraction;
+                                self.push_event(
+                                    pk,
+                                    obs,
+                                    kind,
+                                    "Tap",
+                                    pk[p].index,
+                                    self.time,
+                                    tap,
+                                    true,
+                                );
                             }
-                            valid
+                            true
                         }
                         ActionKind::Charged(_) => {
                             *cooldown += TURN_MS;
@@ -205,9 +201,6 @@ impl Battle {
                 );
             }
             let p = &mut pk[self.cell[side]];
-            if p.hp <= 0 && self.turns_to_win[side] == 0 {
-                self.turns_to_win[side] = self.turns;
-            }
             if self.round_charged_move_used > 0 || self.round_form_animation {
                 p.cooldown = TURN_MS;
             }
@@ -269,11 +262,7 @@ impl Battle {
 
     #[cold]
     fn choose_charged_slot(&mut self, pk: &mut [Pokemon], p: usize, o: usize) -> Option<usize> {
-        let mv = match self.decision_method {
-            DecisionMethod::Default => self.decide_action(pk, p, o),
-            DecisionMethod::Random => self.decide_random_action(pk, p, o),
-        };
-        mv.map(|m| {
+        self.decide_random_action(pk, p, o).map(|m| {
             pk[p]
                 .charged_moves
                 .iter()

@@ -45,7 +45,6 @@ impl MoveTags {
     pub const INSTANT: MoveTags = MoveTags(1);
     pub const IGNORES_FAINT: MoveTags = MoveTags(2);
     pub const UNEDITABLE: MoveTags = MoveTags(4);
-    pub const UNLISTED: MoveTags = MoveTags(8);
 
     fn parse(tags: &[String]) -> MoveTags {
         let bits = tags.iter().fold(0, |b, s| {
@@ -53,16 +52,10 @@ impl MoveTags {
                 "instant" => 1,
                 "ignoresFaint" => 2,
                 "uneditable" => 4,
-                "unlisted" => 8,
                 _ => 0,
             }
         });
         MoveTags(bits)
-    }
-
-    /// The bits.
-    pub fn bits(self) -> u8 {
-        self.0
     }
 
     /// Whether every bit of `tag` is set.
@@ -105,7 +98,6 @@ pub struct Move<'gm> {
     pub self_defense_debuffing: bool,
     pub legacy: bool,
     pub elite: bool,
-    pub is_custom: bool,
     pub tags: MoveTags,
 
     // The values for the current opponent (initialize_move, reset_moves, the move usage, the battle).
@@ -143,7 +135,6 @@ impl<'gm> Move<'gm> {
             self_defense_debuffing: t.self_defense_debuffing,
             legacy: t.legacy,
             elite: false,
-            is_custom: false,
             tags: MoveTags::parse(&t.tags),
             stab: 0.0,
             damage: 0,

@@ -46,8 +46,8 @@ impl TurnsToLive {
 
 impl Battle {
     /// `decideAction`: the charged move that list Pokemon p uses against o this turn, or `None` for the fast
-    /// move. It writes the damage of the active charged moves of both (move timing), of the moves that
-    /// `would_shield` examines, and p's `turns_to_ko` (plan search).
+    /// move. It writes the damage of the active charged moves of both (move timing) and of the moves that
+    /// `would_shield` examines.
     pub(crate) fn decide_action(
         &mut self,
         pk: &mut [Pokemon],
@@ -249,9 +249,8 @@ impl Battle {
         }
 
         // Search for the best move plan.
-        let turns = self.turns;
         let league = self.league();
-        let found = self.dp.run(&league, pk, p, o, turns);
+        let found = self.dp.run(&league, pk, p, o);
         if !found {
             return None;
         }

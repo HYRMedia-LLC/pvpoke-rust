@@ -58,16 +58,9 @@ impl Search {
     }
 
     /// `search`: the plan search of list Pokemon p against o. It is false when the search hits the state cap or
-    /// finds no plan. When it finds one, it writes p's `turns_to_ko` and the plan.
+    /// finds no plan. When it finds one, it writes the plan.
     #[inline(never)]
-    pub(super) fn run(
-        &mut self,
-        league: &Arena,
-        pk: &mut [Pokemon],
-        p: usize,
-        o: usize,
-        turns: i32,
-    ) -> bool {
+    pub(super) fn run(&mut self, league: &Arena, pk: &mut [Pokemon], p: usize, o: usize) -> bool {
         let ac = pk[p].active_charged_moves;
         let ac_len = ac.len();
         let pfm = fast_of(&pk[p]);
@@ -349,7 +342,6 @@ impl Search {
         let Some(fin) = finished else {
             return false;
         };
-        pk[p].turns_to_ko = f64::from(turns) + fin.turn;
         let mut node = fin.moves;
         while node != NONE {
             let Node { m, parent } = self.nodes[node as usize];

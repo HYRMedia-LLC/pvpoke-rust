@@ -5,34 +5,24 @@
 //! battle without a source draws 0, which gives the result of any value on the default path of a simulated
 //! battle (its chance buffs are deterministic).
 
-/// mulberry32, a 32-bit seeded generator. It counts its draws.
+/// mulberry32, a 32-bit seeded generator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mulberry32 {
     state: u32,
-    draws: u32,
 }
 
 impl Mulberry32 {
     pub fn new(seed: u32) -> Mulberry32 {
-        Mulberry32 {
-            state: seed,
-            draws: 0,
-        }
+        Mulberry32 { state: seed }
     }
 
     /// The next value in [0, 1). All arithmetic is u32 with wraparound.
     pub fn next_f64(&mut self) -> f64 {
-        self.draws = self.draws.wrapping_add(1);
         self.state = self.state.wrapping_add(0x6D2B_79F5);
         let mut t = self.state;
         t = (t ^ (t >> 15)).wrapping_mul(t | 1);
         t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
         f64::from(t ^ (t >> 14)) / 4_294_967_296.0
-    }
-
-    /// The number of values drawn since the seed.
-    pub fn draws(&self) -> u32 {
-        self.draws
     }
 }
 

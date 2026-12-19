@@ -136,7 +136,7 @@ impl<'gm> Pokemon<'gm> {
         let Some(t) = self.gm.new_move(id) else {
             return Ok(false);
         };
-        let mut mv = Move::new(t);
+        let mv = Move::new(t);
         let slot = slot_of(slot, index);
         if select_new_move {
             slot_accepts(slot, &mv)?;
@@ -150,7 +150,6 @@ impl<'gm> Pokemon<'gm> {
             return Ok(false);
         }
 
-        mv.is_custom = true;
         let m = self.push_move(mv);
         match slot {
             MoveSlot::Fast => self.fast_move_pool.push(m),

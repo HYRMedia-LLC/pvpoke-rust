@@ -59,12 +59,6 @@ impl Battle {
         Ok(pk[i].reset(is_switch, &arena)?)
     }
 
-    /// `FullReset` of list Pokemon i on its arena.
-    pub fn full_reset(&self, pk: &mut [Pokemon], i: usize) -> Result<(), Error> {
-        let arena = self.arena(pk, i);
-        Ok(pk[i].full_reset(&arena)?)
-    }
-
     /// `ResetMoves` of list Pokemon i on its arena.
     pub fn reset_moves(&self, pk: &mut [Pokemon], i: usize) {
         let arena = self.arena(pk, i);

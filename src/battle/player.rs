@@ -55,11 +55,6 @@ impl Player {
         false
     }
 
-    /// `StartSwitchTimer`: the switch timer at the switch time.
-    pub fn start_switch_timer(&mut self) {
-        self.switch_timer = self.switch_time;
-    }
-
     /// `RemainingPokemon`: the team Pokemon with HP left.
     pub fn remaining_pokemon(&self, pk: &[Pokemon]) -> usize {
         self.team.iter().filter(|&&i| pk[i].hp > 0).count()
