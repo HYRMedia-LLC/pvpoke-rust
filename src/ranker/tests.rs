@@ -232,3 +232,44 @@ fn parallel_rows_match_the_serial_battles_and_scores() {
     cfg.move_select_mode = MoveSelectMode::Auto;
     compare(&cfg);
 }
+
+/// `ranker::run` selects workers from the matrix size. A 64-by-64 cup has 4096 cells, so large cups
+/// take the parallel branch. The public result must match a serial ranking of the same list.
+#[test]
+fn public_run_matches_serial_across_the_parallel_threshold() {
+    use super::{Config, RunOptions, Setup, lists, parallel, pokemon_list, run, serial};
+    use crate::gamemaster::GameMaster;
+
+    let gm = GameMaster::parse(include_bytes!("../../data/gamemaster.json")).unwrap();
+    let mut cfg = Config::new(1500, gm.cup_by_name("all").unwrap().clone());
+    cfg.ranking_data = Some(Vec::new());
+    cfg.scenarios = Some(vec![
+        gm.ranking_scenarios
+            .iter()
+            .find(|s| s.slug == "closers")
+            .unwrap()
+            .clone(),
+    ]);
+    let species = pokemon_list(&gm, &cfg).unwrap();
+    assert!(species.len() >= 64, "{}", species.len());
+    cfg.species = Some(species.into_iter().take(64).collect());
+
+    let setup = Setup::new(&gm, &cfg).unwrap();
+    let built = lists::build(&gm, &setup, &cfg).unwrap();
+    let (rows, targets) = (built.list.len(), built.targets.len());
+    assert_eq!((rows, targets), (64, 64));
+    let workers = parallel::workers(rows, targets);
+    if std::thread::available_parallelism().map_or(1, usize::from) > 1 {
+        assert!(workers > 1, "workers {workers}");
+    }
+
+    let expected = serial::rank(&setup, built, RunOptions { matrix: true }, 1).unwrap();
+    let actual = run(&gm, &cfg, RunOptions { matrix: true }).unwrap();
+    assert_eq!(actual.real_cells, expected.real_cells);
+    assert_eq!(actual.scenarios.len(), expected.scenarios.len());
+    for (a, b) in actual.scenarios.iter().zip(&expected.scenarios) {
+        assert_eq!(a.slug, b.slug);
+        assert_eq!(a.matrix, b.matrix, "{}", a.slug);
+        assert_eq!(a.entries, b.entries, "{}", a.slug);
+    }
+}

@@ -19,5 +19,6 @@ The [game master](../data/gamemaster.json) has a separate [source commit and Git
 The [sync workflow](build.md#update-the-game-master) updates only these two data files.
 
 The caller owns the game data and the list of Pokémon. The ranker plays scenarios in sequence.
-A matchup can change the moves and forms that a later matchup reads.
+Independent battles can run in parallel. Battles that change forms or move properties stay in order,
+because a later matchup reads that state.
 The library has no web interface, real-time game loop, live data feed, or precomputed rankings.
