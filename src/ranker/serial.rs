@@ -38,7 +38,7 @@ pub(super) fn rank<'gm>(
             super::parallel::play(setup, &shape, &mut cells, &mut commit, workers)?;
         } else {
             for _ in 0..shape.rows() {
-                commit.row(&mut cells, &mut Default::default())?;
+                commit.serial_row(&mut cells)?;
             }
         }
         result.real_cells += commit.played;

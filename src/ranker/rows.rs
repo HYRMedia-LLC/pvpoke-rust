@@ -357,11 +357,23 @@ impl<'s> Commit<'s> {
         }
     }
 
+    pub fn serial_row(&mut self, cells: &mut Cells) -> Result<(), Error> {
+        self.commit_row(cells, None)
+    }
+
     /// Read the name before the row starts. A previous battle can change it.
     pub fn row(
         &mut self,
         cells: &mut Cells,
         prepared: &mut super::parallel::PreparedRow,
+    ) -> Result<(), Error> {
+        self.commit_row(cells, Some(prepared))
+    }
+
+    fn commit_row(
+        &mut self,
+        cells: &mut Cells,
+        mut prepared: Option<&mut super::parallel::PreparedRow>,
     ) -> Result<(), Error> {
         let species_name = cells.list[self.rows.len()].species_name.to_string();
         let shape = self.shape;
@@ -391,7 +403,7 @@ impl<'s> Commit<'s> {
                 read += len;
                 continue;
             }
-            let c = match prepared.take(j) {
+            let c = match prepared.as_mut().and_then(|p| p.take(j)) {
                 Some(cell) => cell,
                 None => cells.play(i, t, true)?,
             };

@@ -18,6 +18,6 @@ The roster also uses the [updated rules for duplicate entries](https://github.co
 The [game master](../data/gamemaster.json) has a separate [source commit and Git blob ID](../data/SOURCE.json).
 The [sync workflow](build.md#update-the-game-master) updates only these two data files.
 
-The caller owns the game data and the list of Pokémon. The ranker plays scenarios in sequence.
-A matchup can change the moves and forms that a later matchup reads.
+The caller owns the game data and the list of Pokémon. The ranker plays scenarios in order.
+Large cups can run independent matchups in parallel. A matchup can change the moves and forms that a later matchup reads, so those battles stay in sequence.
 The library has no web interface, real-time game loop, live data feed, or precomputed rankings.
