@@ -21,7 +21,6 @@ pub(super) fn select_key_matchups(matches: &mut [Match], bidoof: bool) -> (Vec<M
     sort_desc_by_key(matches, |m| no_nan(m.op_score));
     let count = KEY_MATCHUP_MAX.min(matches.len());
 
-    // The worst matchups for counters.
     let mut visited = matches.len();
     let mut counters = Vec::with_capacity(count);
     for (i, m) in matches.iter().enumerate() {
@@ -38,7 +37,6 @@ pub(super) fn select_key_matchups(matches: &mut [Match], bidoof: bool) -> (Vec<M
         m.keep_op_rating = i >= visited;
     }
 
-    // The best matchups, weighted by opponent rank.
     sort_desc_by_key(&mut matches[visited..], |m| no_nan(m.score));
     let mut matchups = Vec::with_capacity(count);
     for m in matches.iter() {

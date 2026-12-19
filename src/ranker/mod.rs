@@ -267,7 +267,6 @@ impl<'c> Setup<'c> {
             .clone()
             .unwrap_or_else(|| gm.ranking_scenarios.clone());
         if cfg.move_select_mode == MoveSelectMode::Auto {
-            // Only one scenario for move generation.
             scenarios.truncate(1);
         }
         Ok(Setup {
