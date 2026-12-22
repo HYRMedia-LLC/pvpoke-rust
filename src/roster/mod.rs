@@ -193,11 +193,10 @@ impl<'a, 'gm> Checks<'a, 'gm> {
     /// run first, so an entry that they decide is not built. Else the Pokemon is built (`new` at index 0, then
     /// `initialize(true)`) and the other checks run on it.
     fn check(&self, data: &'gm PokemonData, id: &str) -> Result<Option<Pokemon<'gm>>, Error> {
-        if let Some(d) = self.gm.pokemon_by_id(id) {
-            let (kept, decided) = self.of_entry(d, id);
-            if decided && !kept {
-                return Ok(None);
-            }
+        if let Some(d) = self.gm.pokemon_by_id(id)
+            && !self.may_keep(d, id)
+        {
+            return Ok(None);
         }
         let mut p = Pokemon::new(self.gm, &data.species_id, 0, self.arena).map_err(Error::New)?;
         p.initialize_at_cp(self.arena).map_err(Error::New)?;
@@ -209,25 +208,13 @@ impl<'a, 'gm> Checks<'a, 'gm> {
         Ok(keep.then_some(p))
     }
 
-    /// The checks that read only the gamemaster entry: `decided` reports whether they decide `keep` (the
-    /// entry fails one, or no check of the built Pokemon remains).
-    fn of_entry(&self, d: &PokemonData, id: &str) -> (bool, bool) {
-        if !entry_allowed(self.gm, d, id, self.cp, self.cup_name)
-            || !self.pool_filters && !passes_filters(d, id, None, self.cp, &self.filters)
-        {
-            return (false, true);
-        }
-        let mut stat_decided = self.low_stat || stat_exempt(&d.tags, self.cp);
-        if !stat_decided {
-            let (lo, hi) = stat_product_range(d);
-            if hi < self.min_stats {
-                return (false, true);
-            }
-            stat_decided = lo >= self.min_stats;
-        }
-        let decided =
-            stat_decided && !(self.cp == 500 && d.has_tag("shadow")) && !self.pool_filters;
-        (true, decided)
+    /// The checks that read only the gamemaster entry. False when the entry fails one of them.
+    fn may_keep(&self, d: &PokemonData, id: &str) -> bool {
+        entry_allowed(self.gm, d, id, self.cp, self.cup_name)
+            && (self.pool_filters || passes_filters(d, id, None, self.cp, &self.filters))
+            && (self.low_stat
+                || stat_exempt(&d.tags, self.cp)
+                || max_stat_product(d) >= self.min_stats)
     }
 }
 
@@ -280,29 +267,25 @@ fn meets_stat_product(p: &Pokemon, cp: i32, min_stats: f64) -> bool {
     stats >= min_stats || stat_exempt(&p.data.tags, cp)
 }
 
-/// Bounds of the stat product of every Pokemon that `new` and `initialize(true)` build from d, in every
-/// league: 0, and the stat product at the highest CP multiplier with the highest IV of d. An entry with a base
-/// stat that is negative or NaN or with a negative default IV has the bounds -inf and +inf.
-fn stat_product_range(d: &PokemonData) -> (f64, f64) {
+/// The highest stat product of a Pokemon that `new` and `initialize(true)` build from d, in every league: the
+/// stat product at the highest CP multiplier with the highest IV of d. It is +inf for an entry with a base stat
+/// that is negative or NaN or with a negative default IV.
+fn max_stat_product(d: &PokemonData) -> f64 {
     let s = d.base_stats;
-    let all = (f64::NEG_INFINITY, f64::INFINITY);
     if !(s.atk >= 0.0 && s.def >= 0.0 && s.hp >= 0.0) {
-        return all;
+        return f64::INFINITY;
     }
     let mut iv = 15;
     for c in d.default_ivs.values() {
         if c.atk.min(c.def).min(c.hp) < 0 {
-            return all;
+            return f64::INFINITY;
         }
         iv = iv.max(c.atk).max(c.def).max(c.hp);
     }
     let iv = f64::from(iv);
     let cpm = CPMS[NUM_CPMS - 1];
     let hp = (cpm * (s.hp + iv)).floor().max(10.0);
-    (
-        0.0,
-        hp * (cpm * (s.atk + iv)) * (cpm * (s.def + iv)) / STAT_DIVISOR,
-    )
+    hp * (cpm * (s.atk + iv)) * (cpm * (s.def + iv)) / STAT_DIVISOR
 }
 
 /// Check release status, Great League eligibility and cup-specific duplicates.

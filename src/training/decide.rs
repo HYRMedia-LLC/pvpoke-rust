@@ -58,17 +58,10 @@ const OVERFARM_ENERGY_CAP: i32 = 100;
 const OVERFARM_LOW_HP_RATIO: f64 = 0.2;
 const OVERFARM_NO_CHANCE: f64 = -1.0;
 
-/// A switch weight before and after exponentiation.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SwitchPower {
-    pub base: f64,
-    pub power: f64,
-}
-
 /// The weight of a bench Pokemon whose NO_BAIT scenario against the opponent has `average`: dramatically
 /// scaled by winning or losing; a win favors the hard counter when the opponent is switch locked (`locked`),
 /// else the softer counter. At least 1.
-pub fn switch_weight(average: f64, locked: bool) -> (f64, SwitchPower) {
+pub fn switch_weight(average: f64, locked: bool) -> f64 {
     let (base, scale) = if average < SWITCH_WIN_RATING {
         (average / 100.0, SWITCH_LOSING_SCALE)
     } else if locked {
@@ -82,7 +75,7 @@ pub fn switch_weight(average: f64, locked: bool) -> (f64, SwitchPower) {
     } else {
         round_half_up(power)
     };
-    (weight.max(1.0), SwitchPower { base, power })
+    weight.max(1.0)
 }
 
 /// The charged move that an AI expects from the attacker.
@@ -129,7 +122,7 @@ impl Ai<'_> {
                 || pk[poke].hp <= 0;
             options.push(Weighted {
                 name: n,
-                weight: switch_weight(average, locked).0,
+                weight: switch_weight(average, locked),
             });
         }
         Ok(options)
