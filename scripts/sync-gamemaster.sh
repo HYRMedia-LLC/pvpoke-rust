@@ -11,7 +11,7 @@ die() {
 old=$(jq -er '.commit' data/SOURCE.json)
 [[ "${old}" =~ ^[0-9a-f]{40}$ ]] || die "invalid commit in data/SOURCE.json"
 current=$(git hash-object data/gamemaster.json)
-recorded=$(jq -er '.blob' data/SOURCE.json)
+recorded=$(jq -er '.blob' data/SOURCE.json) || die "no blob in data/SOURCE.json"
 [[ "${current}" == "${recorded}" ]] || die "local game master differs from data/SOURCE.json"
 
 stage=$(mktemp -d data/.sync.XXXXXX)
