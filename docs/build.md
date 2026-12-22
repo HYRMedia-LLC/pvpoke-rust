@@ -39,6 +39,24 @@ Clippy rejects a function with more than 100 lines or a cognitive complexity abo
 Split a function or type over a limit by the jobs that it does. Do not raise a limit.
 If you change a script in `scripts/lint`, run `scripts/lint/methods_test.sh`.
 
+CI also checks the shell scripts, workflows, crates and document links.
+Install [ShellCheck](https://www.shellcheck.net/), [shfmt](https://github.com/mvdan/sh), [actionlint](https://github.com/rhysd/actionlint), [zizmor](https://docs.zizmor.sh/), [cargo-deny](https://embarkstudios.github.io/cargo-deny/) and [lychee](https://lychee.cli.rs/) to run these checks.
+Use the versions in the [CI workflow](../.github/workflows/ci.yml).
+
+```sh
+scripts/lint/shell.sh
+actionlint
+zizmor --persona=auditor --no-config .github
+cargo deny --locked check
+lychee --offline --include-fragments README.md docs .agents
+.agents/skills/verify/verify-sync.sh
+```
+
+[shell.sh](../scripts/lint/shell.sh) runs ShellCheck with all optional checks and rejects a script that does not have the shfmt format.
+[deny.toml](../deny.toml) rejects crates with a security advisory, yanked or unmaintained crates, duplicate versions and new licenses.
+
+Exceptions are banned. Fix the finding. Do not add a comment or a setting that turns off a check.
+
 Open `target/doc/pvpoke_rust/index.html` for the API reference.
 See the [CI workflow](../.github/workflows/ci.yml) for the complete build.
 

@@ -1,0 +1,2 @@
+# Every optional check. Do not disable a check: scripts/lint/shell.sh rejects that.
+enable=all
