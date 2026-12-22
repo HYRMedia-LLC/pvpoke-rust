@@ -7,7 +7,7 @@ use super::{
     Arena, Error, MoveSlot, Pokemon, cpm_by_level, cpm_index, refresh_special, replace_move,
 };
 use crate::damage::effectiveness_table;
-use crate::gamemaster::{PokemonData, Trigger};
+use crate::gamemaster::{PokemonData, Rules, Trigger};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FormStats {
@@ -23,7 +23,7 @@ impl<'gm> Pokemon<'gm> {
         let battle_cp = arena.cp;
         let mut new_level = self.level;
         if self.species_id != form_id {
-            new_level = form_level(form_id, self.level, battle_cp);
+            new_level = form_level(self.gm.rules, form_id, self.level, battle_cp);
         }
         cpm_index(self.cpm)?;
         new_level = new_level.min(55.0);
@@ -146,9 +146,11 @@ pub fn battle_start_form_id<'gm>(p: &Pokemon<'gm>) -> &'gm str {
     }
 }
 
-/// Level remaps in PvPoke's Pokemon.js, getFormStats.
-fn form_level(form: &str, level: f64, cp: i32) -> f64 {
+/// Level remaps in PvPoke's Pokemon.js, getFormStats, with the Blade Form of the selected rules.
+fn form_level(rules: Rules, form: &str, level: f64, cp: i32) -> f64 {
     match (form, cp) {
+        ("aegislash_blade", 2500) if rules == Rules::PvPRank => (level + 1.0) / 2.0,
+        ("aegislash_shield", 2500) if rules == Rules::PvPRank => level * 2.0 - 1.0,
         ("aegislash_blade", 1500) => (level * 0.5).ceil() + 1.0,
         ("aegislash_blade", 2500) => (level * 0.75).ceil(),
         ("aegislash_shield", 1500) => level / 0.5 + 2.0,

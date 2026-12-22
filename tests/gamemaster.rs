@@ -1,4 +1,4 @@
-use pvpoke_rust::gamemaster::GameMaster;
+use pvpoke_rust::gamemaster::{GameMaster, Rules};
 use pvpoke_rust::ranker::{Config, MoveSelectMode, pokemon_list};
 
 #[test]
@@ -13,6 +13,27 @@ fn euic_duplicate_is_limited_to_its_cup() {
     assert!(open.iter().any(|id| id == "swalot"));
     assert!(!open.iter().any(|id| id == "swalotm"));
     assert!(roster("euic2027").iter().any(|id| id == "swalotm"));
+}
+
+#[test]
+fn pvprank_rules_change_the_duplicate_and_the_blade_form() {
+    use pvpoke_rust::pokemon::{Arena, Pokemon};
+
+    let mut gm = GameMaster::parse(include_bytes!("../data/gamemaster.json")).unwrap();
+    let blade = |gm: &GameMaster, cp| {
+        let arena = Arena::new(cp, 50.0);
+        let mut shield = Pokemon::new(gm, "aegislash_shield", 0, &arena).unwrap();
+        shield.initialize_at_cp(&arena).unwrap();
+        shield.form_stats("aegislash_blade", &arena).unwrap().level
+    };
+    assert_eq!([1500, 2500].map(|cp| blade(&gm, cp)), [22.0, 38.0]);
+    gm.rules = Rules::PvPRank;
+    assert_eq!([1500, 2500].map(|cp| blade(&gm, cp)), [22.0, 25.5]);
+
+    let mut config = Config::new(2500, gm.cup_by_name("all").unwrap().clone());
+    config.move_select_mode = MoveSelectMode::Auto;
+    let list = pokemon_list(&gm, &config).unwrap();
+    assert!(list.iter().any(|id| id == "swalotm"));
 }
 
 #[test]

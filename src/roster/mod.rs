@@ -11,7 +11,7 @@ use std::fmt;
 
 pub use overrides::override_moveset;
 
-use crate::gamemaster::{Cup, Filter, GameMaster, OverrideSet, PokemonData, RankingEntry};
+use crate::gamemaster::{Cup, Filter, GameMaster, OverrideSet, PokemonData, RankingEntry, Rules};
 use crate::pokemon::{
     self, Arena, CPMS, MoveSlot, NUM_CPMS, Pokemon, auto_select_moves, select_move,
 };
@@ -310,7 +310,7 @@ fn entry_allowed(gm: &GameMaster, d: &PokemonData, id: &str, cp: i32, cup_name: 
     if cp < 2500 && gm.great_league_ineligible.iter().any(|g| g == id) {
         return false;
     }
-    if d.has_tag("duplicateeuic") && cup_name != "euic2027" {
+    if d.has_tag("duplicateeuic") && cup_name != "euic2027" && gm.rules == Rules::PvPoke {
         return false;
     }
     !d.has_tag("duplicate1500") || cp == 1500 && matches!(cup_name, "all" | "retro")
