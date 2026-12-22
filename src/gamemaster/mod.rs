@@ -52,10 +52,22 @@ impl From<serde_json::Error> for Error {
     }
 }
 
+/// The site whose rankings the engine reproduces. The sites use the same method and differ in two rules.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rules {
+    #[default]
+    PvPoke,
+    /// Every cup lists the EUIC duplicate of Swalot (`swalotm`). At CP 2500, Aegislash changes to a Blade Form
+    /// with half its level, as at CP 1500.
+    PvPRank,
+}
+
 /// The decoded gamemaster.json: the Pokemon sorted by species name, the lookups built. It is immutable after
 /// `parse` and safe to share between workers.
 #[derive(Clone, Debug)]
 pub struct GameMaster {
+    /// Whose rankings the engine reproduces. `parse` selects PvPoke.
+    pub rules: Rules,
     pub settings: Settings,
     /// leads, closers, switches, chargers, attackers.
     pub ranking_scenarios: Vec<Scenario>,
@@ -116,6 +128,7 @@ impl GameMaster {
             .collect();
         let move_templates = raw.moves.iter().map(build_move_template).collect();
         Ok(GameMaster {
+            rules: Rules::default(),
             settings,
             ranking_scenarios: raw.ranking_scenarios,
             cups: raw.cups,

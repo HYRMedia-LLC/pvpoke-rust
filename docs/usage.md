@@ -10,6 +10,10 @@ Use `cup_by_name` to select a cup.
 The example loads the [full game master](../data/gamemaster.json) and selects the `all` cup.
 Include the move ID `YAWN` in the game master. The move usage calculation uses it as a baseline.
 
+PvPRank uses the same method with two differences.
+Set `GameMaster::rules` to `Rules::PvPRank` to reproduce the [PvPRank rankings](https://pvprank.win/rankings).
+The duplicate Swalot form then enters every cup, and Aegislash Blade Form has a lower level at CP 2500.
+
 ## Play one matchup
 
 1. Create a `Battle` and an `Arena` with the same CP and level limits.
