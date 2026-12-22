@@ -92,7 +92,7 @@ pub(super) fn would_shield(
         shield_weight = 4.0;
     }
     // A Pokemon that always baits makes the opponent shield (simulated battles only).
-    if pk[a].bait_shields == 2 {
+    if !b.real_time && pk[a].bait_shields == 2 {
         use_shield = true;
     }
     if pk[d].special.is_aegislash_shield() && move_damage * WS_AEGIS_DAMAGE_FACTOR < hp {

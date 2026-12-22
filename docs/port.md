@@ -11,13 +11,13 @@ See the [original project](https://github.com/pvpoke/pvpoke) and its [MIT notice
 | [battle](../src/battle/mod.rs) | [Battle.js](https://github.com/pvpoke/pvpoke/blob/master/src/js/battle/Battle.js) and [ActionLogic.js](https://github.com/pvpoke/pvpoke/blob/master/src/js/battle/actions/ActionLogic.js) | Select actions and resolve turns, shields, and effects. |
 | [ranker](../src/ranker/mod.rs) | [Ranker.js](https://github.com/pvpoke/pvpoke/blob/master/src/js/battle/rankers/Ranker.js) and [RankerOverall.js](https://github.com/pvpoke/pvpoke/blob/master/src/js/battle/rankers/RankerOverall.js) | Score matchups and combine scenario rankings. |
 | [teamranker](../src/teamranker/mod.rs) | [TeamRanker.js](https://github.com/pvpoke/pvpoke/blob/master/src/js/battle/rankers/TeamRanker.js) | Rate candidates against a team. |
-| [training](../src/training/mod.rs) | [TrainingAI.js](https://github.com/pvpoke/pvpoke/blob/master/src/js/training/TrainingAI.js) | Evaluate matchups and choose actions, shields, and switches. |
+| [training](../src/training/mod.rs) | [TrainingAI.js](https://github.com/pvpoke/pvpoke/blob/master/src/js/training/TrainingAI.js) | Evaluate matchups, choose actions, shields, and switches, and play team battles. |
 
 The original port used [this JavaScript revision](https://github.com/pvpoke/pvpoke/tree/a977965d47354ab67c060e4c5941a56e5d13c4f6/src/js) for comparison.
 The roster also uses the [updated rules for duplicate entries](https://github.com/pvpoke/pvpoke/blob/e19c05632673bfa9b5f4ea6e4516fb76e1c5297e/src/js/GameMaster.js#L1234-L1240).
 The [game master](../data/gamemaster.json) has a separate [source commit and Git blob ID](../data/SOURCE.json).
 The [sync workflow](build.md#update-the-game-master) updates only these two data files.
 
-The caller owns the game data and the list of Pokémon. The ranker plays scenarios in sequence.
-A matchup can change the moves and forms that a later matchup reads.
-The library has no web interface, real-time game loop, live data feed, or precomputed rankings.
+The caller owns the game data and the list of Pokémon.
+A matchup can change the moves and forms that a later matchup reads. The ranker keeps this order of PvPoke with any number of worker threads.
+The library has no web interface, clock, live data feed, or precomputed rankings. The caller advances a real-time battle turn by turn.

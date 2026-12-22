@@ -121,6 +121,7 @@ fn without_moves<'gm>(
         shields_used: 0,
         weight_modifier: 1.0,
         overall: 0.0,
+        dmg_ver: 0,
         special: Special::default(),
         yawn: gm.new_move("YAWN"),
         scratch_fast: Vec::new(),

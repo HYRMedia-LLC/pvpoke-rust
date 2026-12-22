@@ -3,12 +3,13 @@
 //! the turn advance and faints are recorded.
 
 use super::logic::decide_action;
-use super::policy::decide_random_action;
-use super::timeline::push_event;
+use super::policy::{decide_random_action, override_action};
+use super::timeline::{NewEvent, push_event};
 use super::usemove::{use_fast_move_silent, use_move};
 use super::{
     Action, ActionKind, Battle, CHARGED_MINIGAME_TIME, ChargedMove, DecisionMethod, Error,
-    EventKind, Observer, SWITCH_MARKER_TIME, TURN_MS, Value, charged_move_of, fast_of,
+    EventKind, Observer, SWITCH_AFTER_CHARGED_PRIORITY, SWITCH_MARKER_TIME, TURN_MS, Value,
+    charged_move_of, fast_of,
 };
 use crate::pokemon::{FaintSource, MoveId, MoveTags, Pokemon};
 
@@ -18,11 +19,12 @@ pub(super) fn step<O: Observer>(
     pk: &mut [Pokemon],
     obs: &mut O,
 ) -> Result<(), Error> {
-    let new_turn = start_turn(b, pk);
+    let cell = b.cell;
+    let new_turn = start_turn(b, pk, cell);
     if new_turn {
         decide_turn(b, pk, obs);
     }
-    take_due_actions(b, pk);
+    take_due_actions(b, pk, cell);
     sort_turn_actions(b);
     let turn_had_charged = resolve_turn(b, pk, obs)?;
 
@@ -37,9 +39,9 @@ pub(super) fn step<O: Observer>(
     Ok(())
 }
 
-/// Clears the state of the round and reduces the cooldown of both Pokemon (twice for the one Pokemon of a mirror
-/// cell). It returns whether this step processes a new turn.
-fn start_turn(b: &mut Battle, pk: &mut [Pokemon]) -> bool {
+/// Clears the state of the round and reduces the cooldown of both Pokemon of `cell` (twice for the one Pokemon of a
+/// mirror cell). It returns whether this step processes a new turn.
+pub(super) fn start_turn(b: &mut Battle, pk: &mut [Pokemon], cell: [usize; 2]) -> bool {
     b.round_charged_move_used = 0;
     b.round_shield_used = false;
     b.round_form_animation = false;
@@ -47,7 +49,7 @@ fn start_turn(b: &mut Battle, pk: &mut [Pokemon]) -> bool {
     if new_turn {
         b.turn_actions.clear();
     }
-    for i in b.cell {
+    for i in cell {
         let p = &mut pk[i];
         p.cooldown = (p.cooldown - TURN_MS).max(0);
         p.charged_moves_only = false;
@@ -78,10 +80,22 @@ fn decide_turn<O: Observer>(b: &mut Battle, pk: &mut [Pokemon], obs: &mut O) {
                     continue;
                 }
                 *cooldown += pk[p].mv(fast_of(&pk[p])).cooldown();
-                if O::EVENTS {
+                if O::TAPS {
                     let tap = vec![Value::Int(2), Value::Int(0)];
                     let kind = EventKind::TapInteraction;
-                    push_event(b, pk, obs, kind, "Tap", pk[p].index, b.time, tap, true);
+                    push_event(
+                        b,
+                        pk,
+                        obs,
+                        NewEvent {
+                            kind,
+                            name: "Tap",
+                            actor: pk[p].index,
+                            time: b.time,
+                            values: tap,
+                            editable: true,
+                        },
+                    );
                 }
             }
             ActionKind::Charged(_) => *cooldown += TURN_MS,
@@ -93,8 +107,9 @@ fn decide_turn<O: Observer>(b: &mut Battle, pk: &mut [Pokemon], obs: &mut O) {
     pk[b.cell[1]].cooldown = cooldowns[1];
 }
 
-/// Takes the actions that are due from the queue (floating fast moves resolve after a charged move).
-fn take_due_actions(b: &mut Battle, pk: &[Pokemon]) {
+/// Moves the actions that are due from the queue to the turn (floating fast moves resolve after a charged move).
+/// `cell` has the Pokemon of each slot.
+pub(super) fn take_due_actions(b: &mut Battle, pk: &[Pokemon], cell: [usize; 2]) {
     let mut keep = 0;
     for i in 0..b.queued.len() {
         let ai = b.queued[i];
@@ -102,12 +117,18 @@ fn take_due_actions(b: &mut Battle, pk: &[Pokemon]) {
         let since = (b.turns - a.turn) * TURN_MS;
         let due = match a.kind {
             ActionKind::Fast => {
-                let actor = &pk[b.cell[a.actor]];
+                let actor = &pk[cell[a.actor]];
                 since >= actor.mv(fast_of(actor)).cooldown() - TURN_MS
                     || b.charged_last_turn && a.turn < b.turns
             }
             ActionKind::Charged(_) => since >= 0,
-            ActionKind::Switch(_) => unreachable!("a switch in a simulated battle"),
+            ActionKind::Switch(_) => {
+                // Floating fast moves resolve before a 0 turn switch after a charged move.
+                if b.charged_last_turn {
+                    b.actions[ai].priority -= SWITCH_AFTER_CHARGED_PRIORITY;
+                }
+                true
+            }
         };
         if due {
             b.turn_actions.push(ai);
@@ -120,7 +141,7 @@ fn take_due_actions(b: &mut Battle, pk: &[Pokemon]) {
 }
 
 /// Priority order, highest first; ties keep the queue order (a stable insertion sort).
-fn sort_turn_actions(b: &mut Battle) {
+pub(super) fn sort_turn_actions(b: &mut Battle) {
     for i in 1..b.turn_actions.len() {
         let mut j = i;
         while j > 0
@@ -146,34 +167,52 @@ fn resolve_turn<O: Observer>(
         b.action_index += 1;
         let actor = b.actions[ai].actor;
         let (p, o) = (b.cell[actor], b.cell[if actor == 0 { 1 } else { 0 }]);
-        let fainted_by_charged = pk[p].hp < 1 && pk[p].faint_source == Some(FaintSource::Charged);
-        match b.actions[ai].kind {
-            ActionKind::Fast => {
-                b.actions[ai].valid = pk[o].hp >= 1 && !fainted_by_charged;
-            }
-            ActionKind::Charged(c) => {
-                turn_had_charged = true;
-                let m = charged_move_of(&pk[p], c);
-                if m.is_some_and(|m| pk[p].energy >= pk[p].mv(m).energy()) {
-                    b.actions[ai].valid = true;
-                }
-                // Knocked out by a priority move.
-                if b.use_priority && fainted_by_charged {
-                    let m = m.ok_or(Error::NoMove)?;
-                    if !pk[p].mv(m).tags.has(MoveTags::IGNORES_FAINT) {
-                        b.actions[ai].valid = false;
-                    }
-                }
-            }
-            ActionKind::Switch(_) => unreachable!("a switch in a simulated battle"),
-        }
+        turn_had_charged |= matches!(b.actions[ai].kind, ActionKind::Charged(_));
+        validate(b, pk, ai, p, o)?;
         process_action(b, pk, ai, p, o, obs)?;
     }
     Ok(turn_had_charged)
 }
 
+/// Marks an action valid when list Pokemon p can do it now against o.
+#[inline]
+pub(super) fn validate(
+    b: &mut Battle,
+    pk: &[Pokemon],
+    ai: usize,
+    p: usize,
+    o: usize,
+) -> Result<(), Error> {
+    let fainted_by_charged = pk[p].hp < 1 && pk[p].faint_source == Some(FaintSource::Charged);
+    match b.actions[ai].kind {
+        ActionKind::Fast => {
+            b.actions[ai].valid = pk[o].hp >= 1 && !fainted_by_charged;
+        }
+        ActionKind::Charged(c) => {
+            let m = charged_move_of(&pk[p], c);
+            if m.is_some_and(|m| pk[p].energy >= pk[p].mv(m).energy()) {
+                b.actions[ai].valid = true;
+            }
+            // Knocked out by a priority move.
+            if b.use_priority && fainted_by_charged {
+                let m = m.ok_or(Error::NoMove)?;
+                if !pk[p].mv(m).tags.has(MoveTags::IGNORES_FAINT) {
+                    b.actions[ai].valid = false;
+                }
+            }
+        }
+        ActionKind::Switch(_) => {
+            let timer = b.players[pk[p].index].switch_timer;
+            if pk[p].cooldown == 0 && timer == 0 || pk[p].hp < 1 {
+                b.actions[ai].valid = true;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The time and the turn after the actions of a turn.
-fn advance_time(b: &mut Battle) {
+pub(super) fn advance_time(b: &mut Battle) {
     if b.round_charged_move_used == 0 {
         b.time += TURN_MS;
         b.display_time += TURN_MS;
@@ -191,13 +230,37 @@ fn advance_time(b: &mut Battle) {
 fn push_turn_events<O: Observer>(b: &mut Battle, pk: &[Pokemon], obs: &mut O) {
     if b.display_time >= SWITCH_MARKER_TIME && !b.switch_marked {
         let (kind, name) = (EventKind::SwitchAvailable, "Switch Available (45 seconds)");
-        push_event(b, pk, obs, kind, name, 0, b.time, Vec::new(), true);
+        push_event(
+            b,
+            pk,
+            obs,
+            NewEvent {
+                kind,
+                name,
+                actor: 0,
+                time: b.time,
+                values: Vec::new(),
+                editable: true,
+            },
+        );
         b.switch_marked = true;
     }
     for p in b.cell.map(|i| &pk[i]) {
         if p.hp <= 0 {
             let kind = EventKind::Faint;
-            push_event(b, pk, obs, kind, "Faint", p.index, b.time, Vec::new(), true);
+            push_event(
+                b,
+                pk,
+                obs,
+                NewEvent {
+                    kind,
+                    name: "Faint",
+                    actor: p.index,
+                    time: b.time,
+                    values: Vec::new(),
+                    editable: true,
+                },
+            );
         }
     }
 }
@@ -228,12 +291,31 @@ pub(super) fn new_action(b: &mut Battle, kind: ActionKind, actor: usize, priorit
     b.actions.len() - 1
 }
 
-/// `getTurnAction` when `pk[p].cooldown == 0 && !pk[p].has_acted`: skips calling `decide_action` when no
-/// charged move is ready under the default decision method.
+/// `getTurnAction` when `pk[p].cooldown == 0 && !pk[p].has_acted`: the forced action of the policy, else the action
+/// of the decision method.
 #[inline]
 fn get_turn_action_ready(b: &mut Battle, pk: &mut [Pokemon], p: usize, o: usize) -> usize {
     pk[p].has_acted = true;
     let (actor, priority) = (pk[p].index, pk[p].priority);
+    let forced = b.policy.as_ref().and_then(|_| override_action(b, &pk[p]));
+    match forced.or_else(|| decided_slot(b, pk, p, o)) {
+        Some(slot) => {
+            let kind = ActionKind::Charged(ChargedMove::Slot(slot));
+            let ai = new_action(b, kind, actor, priority);
+            let a = &mut b.actions[ai];
+            a.priority += 10;
+            if pk[p].stats.atk > pk[o].stats.atk {
+                a.priority += 1;
+            }
+            ai
+        }
+        None => new_action(b, ActionKind::Fast, actor, priority),
+    }
+}
+
+/// The charged slot that the decision method chooses. It does not call `decide_action` when no charged move is ready.
+#[inline]
+fn decided_slot(b: &mut Battle, pk: &mut [Pokemon], p: usize, o: usize) -> Option<usize> {
     let chosen = match b.decision_method {
         DecisionMethod::Default => {
             let qp = &pk[p];
@@ -250,19 +332,7 @@ fn get_turn_action_ready(b: &mut Battle, pk: &mut [Pokemon], p: usize, o: usize)
         }
         DecisionMethod::Random => decide_random_action(b, pk, p, o),
     };
-    match chosen {
-        Some(m) => {
-            let kind = ActionKind::Charged(ChargedMove::Slot(slot_of_move(&pk[p], m)));
-            let ai = new_action(b, kind, actor, priority);
-            let a = &mut b.actions[ai];
-            a.priority += 10;
-            if pk[p].stats.atk > pk[o].stats.atk {
-                a.priority += 1;
-            }
-            ai
-        }
-        None => new_action(b, ActionKind::Fast, actor, priority),
-    }
+    chosen.map(|m| slot_of_move(&pk[p], m))
 }
 
 /// The charged slot of p that holds the move m that the battle logic decided.

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use super::decode::{flag, move_id_list};
 use crate::damage::Type;
@@ -274,6 +275,12 @@ pub struct Cup {
     pub filter_targets: bool,
     #[serde(deserialize_with = "flag")]
     pub include_low_stat_product: bool,
+    /// The team rules of the cup as JSON. The rankings do not read them.
+    pub team_rules: Option<Value>,
+    pub tier_rules: Option<Value>,
+    pub restricted_pokemon: Option<Value>,
+    pub restricted_picks: Option<Value>,
+    pub slots: Option<Value>,
 }
 
 /// One gamemaster format: a cup at a CP and its meta group.

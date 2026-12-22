@@ -1,7 +1,7 @@
 //! Stats, CP, stat stages, the setters and `Initialize`.
 
 use super::shadow::set_shadow;
-use super::{Arena, CPMS, Error, Ivs, NUM_CPMS, Pokemon, ShadowType};
+use super::{Arena, CPMS, Error, Ivs, NUM_CPMS, Pokemon, ShadowType, stats_changed};
 
 /// The CP before the floor: ((atk * sqrt(def)) * sqrt(hp)) * cpm^2 / 10, with the IVs added to the stats.
 pub(crate) fn cp_value(atk: f64, def: f64, hp: f64, ivs: Ivs, cpm: f64) -> f64 {
@@ -189,6 +189,7 @@ fn initialize_with(
     // Shedinja always has 10 HP.
     if p.dex == 292 {
         p.stats.hp = 10;
+        stats_changed(p);
     }
 
     p.hp = p.stats.hp;
@@ -212,6 +213,7 @@ fn initialize_with(
 /// The stats from the CP multiplier, the base stats and the IVs (at least 10 HP). The shadow multipliers
 /// are not applied here (`effective_stat` applies them).
 pub(super) fn set_stats_from_cpm(p: &mut Pokemon) {
+    stats_changed(p);
     let b = p.base_stats;
     p.stats.atk = p.cpm * (b.atk + f64::from(p.ivs.atk));
     p.stats.def = p.cpm * (b.def + f64::from(p.ivs.def));

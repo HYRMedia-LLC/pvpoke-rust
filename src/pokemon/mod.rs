@@ -8,6 +8,7 @@
 mod consistency;
 mod cpm;
 mod damage;
+mod damage_table;
 mod forms;
 mod ivs;
 mod moves;
@@ -20,16 +21,21 @@ mod special;
 mod stats;
 mod usage;
 
+#[cfg(test)]
+mod tests;
+
 use std::borrow::Cow;
 use std::fmt;
 
 pub use consistency::calculate_consistency;
 pub use cpm::{CPMS, NUM_CPMS, cpm_by_level, cpm_index, level_index};
 pub use damage::initialize_move;
-pub use forms::{FormStats, battle_start_form_id};
+pub use damage_table::DamageTable;
+pub use forms::{FormStats, battle_form_step, battle_start_form_id, scaled_battle_form};
 pub use ivs::{IvCombination, IvOrder, IvStat, generate_iv_combinations, maximize_stat};
 pub use moves::{BuffTarget, Move, MoveId, MoveTags};
 pub use new::legacy_moves;
+pub(crate) use reset::reset_for_battle_cached;
 pub use select::{
     add_new_move, auto_select_moves, check_moves, knows_move, knows_move_type, remove_move,
     replace_move, select_move, select_recommended_moveset,
@@ -37,7 +43,7 @@ pub use select::{
 pub use shadow::set_shadow_type;
 pub use slots::{ActiveMoves, ChargedSlots};
 use special::Special;
-pub(crate) use usage::AlignedUse;
+pub(crate) use usage::{AlignedUse, generate_aligned_usage, has_unique_pool_ids};
 pub use usage::{
     MoveUsage, MoveUse, calculate_cycle_dpt, generate_move_usage, generate_move_usage_into,
     sort_move_uses,
@@ -323,13 +329,16 @@ pub struct Pokemon<'gm> {
     pub faint_source: Option<FaintSource>,
     /// -1 until the battle logic sets it.
     pub turns_to_ko: f64,
-    /// Shields used so far. The Training AI reads this count.
+    /// The shields this Pokemon used in a real-time battle. The Training AI reads this count.
     pub shields_used: i32,
     /// The ranking weight of the Pokemon as an opponent (default 1).
     pub weight_modifier: f64,
     /// The overall ranking score of the recommended moveset (`select_recommended_moveset`; 0 until then).
     pub overall: f64,
 
+    /// The damage version: it changes with every change of an input of the damage other than the stat stages
+    /// and the selected moves (`DamageTable`).
+    pub(crate) dmg_ver: u32,
     /// The species, form and tag checks of the hot loops.
     pub(crate) special: Special,
     /// The fast-move baseline of the move usage.
@@ -387,4 +396,9 @@ impl<'gm> Pokemon<'gm> {
 /// Reads the special checks of p again, after a change of its form or its name.
 fn refresh_special(p: &mut Pokemon) {
     p.special = Special::read(p.data, &p.species_id, p.active_form_id, &p.species_name);
+}
+
+/// The damage tables that hold p are invalid.
+fn stats_changed(p: &mut Pokemon) {
+    p.dmg_ver = p.dmg_ver.wrapping_add(1);
 }

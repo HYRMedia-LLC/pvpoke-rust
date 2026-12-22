@@ -2,13 +2,18 @@
 
 use std::borrow::Cow;
 
-use super::stats::cp_formula;
+use super::stats::{cp_formula, cp_value};
 use super::{
-    Arena, Error, MoveSlot, Pokemon, cpm_by_level, cpm_index, refresh_special, replace_move,
+    Arena, CPMS, Error, MoveSlot, NUM_CPMS, Pokemon, cpm_by_level, cpm_index, refresh_special,
+    replace_move, stats_changed,
 };
 use crate::damage::effectiveness_table;
-use crate::gamemaster::{PokemonData, Rules, Trigger};
+use crate::gamemaster::{self, PokemonData, Rules, Trigger};
 
+/// The top of the level steps of a battle form.
+const FORM_STEP_TOP_LEVEL: f64 = 80.0;
+
+/// The stats of another form. A battle form of `Rules::PvPRank` keeps the level of the Pokemon.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FormStats {
     pub atk: f64,
@@ -18,33 +23,13 @@ pub struct FormStats {
 }
 
 impl<'gm> Pokemon<'gm> {
+    /// The stats this Pokemon has in another form of its species, by the rules of the gamemaster. `None` for an
+    /// unknown form, or when no level of the form fits the CP limit of the arena.
     pub fn form_stats(&self, form_id: &str, arena: &Arena) -> Option<FormStats> {
-        let new_form = form_data(self, form_id)?;
-        let battle_cp = arena.cp;
-        let mut new_level = self.level;
-        if self.species_id != form_id {
-            new_level = form_level(self.gm.rules, form_id, self.level, battle_cp);
-        }
-        cpm_index(self.cpm)?;
-        new_level = new_level.min(55.0);
-        let step = if self.active_form_id == "minior_core" {
-            0.5
-        } else {
-            1.0
-        };
-        // Lower the level until the form's CP fits under the cap.
-        let b = new_form.base_stats;
-        loop {
-            let cpm = cpm_by_level(new_level)?;
-            if cp_formula(b.atk, b.def, b.hp, self.ivs, cpm) <= battle_cp {
-                return Some(FormStats {
-                    atk: cpm * (b.atk + f64::from(self.ivs.atk)),
-                    def: cpm * (b.def + f64::from(self.ivs.def)),
-                    hp: ((cpm * (b.hp + f64::from(self.ivs.hp))).floor() as i32).max(10),
-                    level: new_level,
-                });
-            }
-            new_level -= step;
+        let form = form_data(self, form_id)?.base_stats;
+        match self.gm.rules {
+            Rules::PvPoke => pvpoke_form_stats(self, form_id, form, arena),
+            Rules::PvPRank => pvprank_form_stats(self, form_id, form, arena),
         }
     }
 
@@ -56,6 +41,7 @@ impl<'gm> Pokemon<'gm> {
     pub fn change_form(&mut self, id: &str, arena: &Arena) -> Result<(), Error> {
         let form = form_data(self, id).ok_or(Error::UnknownForm)?;
 
+        stats_changed(self);
         self.species_name = Cow::Borrowed(&form.species_name);
         self.active_form_id = &form.species_id;
         refresh_special(self);
@@ -75,6 +61,7 @@ impl<'gm> Pokemon<'gm> {
             self.stats.atk = s.atk;
             self.stats.def = s.def;
         }
+        stats_changed(self);
 
         // The form's stat buffs or debuffs.
         self.native_stat_buffs = form.native_stat_buffs;
@@ -146,11 +133,128 @@ pub fn battle_start_form_id<'gm>(p: &Pokemon<'gm>) -> &'gm str {
     }
 }
 
-/// Level remaps in PvPoke's Pokemon.js, getFormStats, with the Blade Form of the selected rules.
-fn form_level(rules: Rules, form: &str, level: f64, cp: i32) -> f64 {
+/// The form stats of PvPoke: a level remap for each form and league, then `fitted_stats`.
+fn pvpoke_form_stats(
+    p: &Pokemon,
+    form_id: &str,
+    form: gamemaster::Stats,
+    arena: &Arena,
+) -> Option<FormStats> {
+    let mut level = p.level;
+    if p.species_id != form_id {
+        level = form_level(form_id, p.level, arena.cp);
+    }
+    cpm_index(p.cpm)?;
+    let step = if p.active_form_id == "minior_core" {
+        0.5
+    } else {
+        1.0
+    };
+    fitted_stats(p, form, level.min(55.0), step, arena.cp)
+}
+
+/// The form stats of PvPRank. Meteor Form of Minior (Core) and Blade Form of Aegislash (Shield) use the battle form
+/// step, as in Pokemon GO. Other changes between Minior's forms keep the CP multiplier.
+fn pvprank_form_stats(
+    p: &Pokemon,
+    form_id: &str,
+    form: gamemaster::Stats,
+    arena: &Arena,
+) -> Option<FormStats> {
+    if scaled_battle_form(&p.species_id) == Some(form_id) {
+        let own = form_data(p, &p.species_id)?.base_stats;
+        return Some(stats_at_cpm(p, form, scaled_form_cpm(p, own, form, arena)));
+    }
+    let minior = |id: &str| id == "minior_core" || id == "minior_meteor";
+    if minior(&p.species_id) && minior(form_id) {
+        return Some(stats_at_cpm(p, form, p.cpm));
+    }
+    let mut level = p.level;
+    if p.species_id != form_id && form_id == "aegislash_shield" {
+        level = form_level(form_id, p.level, arena.cp);
+    } else {
+        cpm_index(p.cpm)?;
+    }
+    fitted_stats(p, form, level, 1.0, arena.cp)
+}
+
+/// The stats of a form at the highest level, from `level` down in steps, whose CP is at most `cp`.
+fn fitted_stats(
+    p: &Pokemon,
+    form: gamemaster::Stats,
+    mut level: f64,
+    step: f64,
+    cp: i32,
+) -> Option<FormStats> {
+    loop {
+        let cpm = cpm_by_level(level)?;
+        if cp_formula(form.atk, form.def, form.hp, p.ivs, cpm) <= cp {
+            return Some(FormStats {
+                atk: cpm * (form.atk + f64::from(p.ivs.atk)),
+                def: cpm * (form.def + f64::from(p.ivs.def)),
+                hp: ((cpm * (form.hp + f64::from(p.ivs.hp))).floor() as i32).max(10),
+                level,
+            });
+        }
+        level -= step;
+    }
+}
+
+/// The battle form of a species whose form scales its stats by `battle_form_step`.
+pub fn scaled_battle_form(species_id: &str) -> Option<&'static str> {
+    match species_id {
+        "minior_core" => Some("minior_meteor"),
+        "aegislash_shield" => Some("aegislash_blade"),
+        _ => None,
+    }
+}
+
+/// The level step of a battle form: 1 + floor(2 * (form_max - 1) * level / own_max) / 2. `own_max` and `form_max`
+/// are the highest levels of the two forms in the league.
+pub fn battle_form_step(level: f64, own_max: f64, form_max: f64) -> f64 {
+    1.0 + (2.0 * (form_max - 1.0) * level / own_max).floor() / 2.0
+}
+
+/// The attack and defense of a form at a CP multiplier. HP uses the multiplier of the Pokemon, and the level stays.
+fn stats_at_cpm(p: &Pokemon, form: gamemaster::Stats, cpm: f64) -> FormStats {
+    FormStats {
+        atk: cpm * (form.atk + f64::from(p.ivs.atk)),
+        def: cpm * (form.def + f64::from(p.ivs.def)),
+        hp: ((p.cpm * (form.hp + f64::from(p.ivs.hp))).floor() as i32).max(10),
+        level: p.level,
+    }
+}
+
+/// The CP multiplier of the step of a battle form. Steps above level 55 repeat the level 55 multiplier.
+fn scaled_form_cpm(
+    p: &Pokemon,
+    own: gamemaster::Stats,
+    form: gamemaster::Stats,
+    arena: &Arena,
+) -> f64 {
+    let step = battle_form_step(
+        p.level,
+        max_form_level(p, own, arena),
+        max_form_level(p, form, arena),
+    );
+    CPMS[(((step - 1.0) * 2.0) as usize).min(NUM_CPMS - 1)]
+}
+
+/// The highest level step whose CP before the floor is at most the CP limit of the arena. The CP stops rising at
+/// the end of the CPM table.
+fn max_form_level(p: &Pokemon, b: gamemaster::Stats, arena: &Arena) -> f64 {
+    let limit = f64::from(arena.cp);
+    let cp = |cpm: f64| cp_value(b.atk, b.def, b.hp, p.ivs, cpm);
+    if cp(CPMS[NUM_CPMS - 1]) <= limit {
+        return FORM_STEP_TOP_LEVEL;
+    }
+    let over = CPMS.partition_point(|&c| cp(c) <= limit);
+    over.saturating_sub(1) as f64 / 2.0 + 1.0
+}
+
+/// Level remaps in PvPoke's Pokemon.js, getFormStats.
+fn form_level(form: &str, level: f64, cp: i32) -> f64 {
     match (form, cp) {
-        ("aegislash_blade", 2500) if rules == Rules::PvPRank => (level + 1.0) / 2.0,
-        ("aegislash_shield", 2500) if rules == Rules::PvPRank => level * 2.0 - 1.0,
         ("aegislash_blade", 1500) => (level * 0.5).ceil() + 1.0,
         ("aegislash_blade", 2500) => (level * 0.75).ceil(),
         ("aegislash_shield", 1500) => level / 0.5 + 2.0,

@@ -5,7 +5,7 @@
 
 use super::dp_queue::{NONE, Queue, State};
 use super::fast_of;
-use crate::pokemon::{Arena, BuffTarget, Move, MoveId, Pokemon};
+use crate::pokemon::{Arena, BuffTarget, DamageTable, Move, MoveId, Pokemon};
 
 /// The search stops without a plan after this many states.
 const MAX_STATES: usize = 500;
@@ -64,6 +64,7 @@ impl Search {
     #[inline(never)]
     pub(super) fn run(
         &mut self,
+        table: &mut DamageTable,
         league: &Arena,
         pk: &mut [Pokemon],
         p: usize,
@@ -79,7 +80,7 @@ impl Search {
         };
         // Pre-read the damage at the current attack stage. The other stages are read when a state needs them.
         let mut damages = [None; 9];
-        damages[BUFF_CAP as usize] = Some(StageDamage::read(league, &pk[p], &pk[o], infos));
+        damages[BUFF_CAP as usize] = Some(StageDamage::read(table, league, &pk[p], &pk[o], infos));
         let opp_hp_start = f64::from(pk[o].hp);
 
         self.start(&pk[p], &pk[o]);
@@ -99,7 +100,7 @@ impl Search {
             let damage = *damages[(cur.buffs + BUFF_CAP) as usize].get_or_insert_with(|| {
                 let current = pk[p].stat_buffs;
                 pk[p].apply_stat_buffs([cur.buffs, 0]);
-                let damage = StageDamage::read(league, &pk[p], &pk[o], infos);
+                let damage = StageDamage::read(table, league, &pk[p], &pk[o], infos);
                 pk[p].stat_buffs = current;
                 damage
             });
@@ -336,9 +337,14 @@ struct StageDamage {
 
 impl StageDamage {
     /// The damage at the stage that p has now.
-    fn read(league: &Arena, p: &Pokemon, o: &Pokemon, infos: &[MoveInfo]) -> StageDamage {
-        let defender = o.defender();
-        let damage = |m| f64::from(p.damage_to(m, &defender, league));
+    fn read(
+        table: &mut DamageTable,
+        league: &Arena,
+        p: &Pokemon,
+        o: &Pokemon,
+        infos: &[MoveInfo],
+    ) -> StageDamage {
+        let mut damage = |m| f64::from(table.damage(p.index, p, o, m, league));
         let mut moves = [0.0; 3];
         for (d, mi) in moves.iter_mut().zip(infos) {
             *d = damage(mi.id);

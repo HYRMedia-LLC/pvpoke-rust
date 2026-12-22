@@ -99,6 +99,16 @@ pub struct RankResult {
     pub csv: String,
 }
 
+/// The battles of a `rank` call.
+#[derive(Clone, Copy, Debug)]
+pub struct League<'c> {
+    pub cp: i32,
+    /// The level cap of the battles, when the gamemaster cup has none.
+    pub level_cap: Option<f64>,
+    /// A cup that is not custom must be in the gamemaster.
+    pub cup: &'c Cup,
+}
+
 /// Rates teams. It holds one page session: the sticky context, the accumulated CSV text and the settings
 /// persist across `rank` calls.
 #[derive(Clone, Debug)]
@@ -151,18 +161,13 @@ impl<'a> Ranker<'a> {
     }
 
     /// `Rank`: each target (`targets`, or every Pokemon of the cup that is not in `exclusion`, added to the
-    /// list) against each team member. `level_cap` sets the level cap of the battle unless the gamemaster cup
-    /// has one. `ctx` sets the sticky context unless it is `Context::None`; the sticky context selects the sort
+    /// list) against each team member. `ctx` sets the sticky context unless it is `Context::None`; the sticky context selects the sort
     /// order (by score for the team builder and counters, by rating ascending for battle, else the list order).
-    /// A cup that is not custom must be in the gamemaster.
-    #[allow(clippy::too_many_arguments)]
     pub fn rank(
         &mut self,
         pk: &mut Vec<Pokemon<'a>>,
         team: &[usize],
-        cp: i32,
-        level_cap: Option<f64>,
-        cup: &Cup,
+        league: &League,
         exclusion: &[String],
         ctx: Context,
     ) -> Result<RankResult, Error> {
@@ -172,7 +177,8 @@ impl<'a> Ranker<'a> {
         if team.is_empty() {
             return Err(Error::EmptyTeam);
         }
-        let (arena_cup, level_cap) = self.arena_cup(cup, level_cap)?;
+        let League { cp, cup, .. } = *league;
+        let (arena_cup, level_cap) = self.arena_cup(cup, league.level_cap)?;
         let mut battle = Battle::new();
         battle.cp = cp;
         battle.level_cap = level_cap;

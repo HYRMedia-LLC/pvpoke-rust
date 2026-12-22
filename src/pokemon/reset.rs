@@ -2,7 +2,7 @@
 
 use super::damage::{DamageInputs, initialize_move_with};
 use super::moves::higher_buff_chance;
-use super::{ActiveMoves, Arena, BuffTarget, Error, Move, MoveId, Pokemon};
+use super::{ActiveMoves, Arena, BuffTarget, DamageTable, Error, Move, MoveId, Pokemon};
 
 impl Pokemon<'_> {
     /// `Reset`: the battle state from the start values before a battle (or a switch): HP, energy, cooldown,
@@ -41,15 +41,59 @@ impl Pokemon<'_> {
     }
 }
 
-/// `reset` with every pool move, or without `pools` only the moves that a battle reads.
-fn reset_state(p: &mut Pokemon, is_switch: bool, pools: bool, arena: &Arena) -> Result<(), Error> {
+/// `reset_for_battle` for the next battle of the same pair, when the move order, the DPE, the DPS and the STAB are
+/// already valid at `(0, 0)` stages and the table holds the base damage of every selected move. It is false, with p
+/// unchanged, when they are not.
+pub(crate) fn reset_for_battle_cached(
+    p: &mut Pokemon,
+    table: &DamageTable,
+    slot: usize,
+    defender_dmg_ver: u32,
+) -> bool {
+    if p.form_change.is_some()
+        || !p.extra_charged_move_pool.is_empty()
+        || !p.form_moves.is_empty()
+        || p.start_stat_buffs != [0, 0]
+        || p.native_stat_buffs != [0, 0]
+        || !table.restore_base_damages(slot, p, defender_dmg_ver)
+    {
+        return false;
+    }
+    restore_start_values(p);
+    p.stat_buffs = [0, 0];
+    let slots = p.charged_moves;
+    for id in slots.iter().flatten() {
+        start_buff_meter(p.mv_mut(id));
+    }
+    true
+}
+
+/// The start values that every reset restores.
+fn restore_start_values(p: &mut Pokemon) {
     p.hp = p.start_hp;
     p.energy = p.start_energy;
     p.cooldown = p.start_cooldown;
     p.damage_window = 0;
     p.shields = p.starting_shields;
-    p.stat_buffs = p.start_stat_buffs;
     p.faint_source = None;
+}
+
+/// Starts the buff meter of a chance buff move: it applies the chance buffs once it crosses each whole number.
+fn start_buff_meter(m: &mut Move) {
+    if let Some(c) = m.buff_apply_chance
+        && m.has_buffs()
+        && c < 1.0
+    {
+        m.uses_buff_meter = true;
+        // A move with a 50% chance applies on the second activation.
+        m.buff_apply_meter = if c == 0.5 { 0.0 } else { c };
+    }
+}
+
+/// `reset` with every pool move, or without `pools` only the moves that a battle reads.
+fn reset_state(p: &mut Pokemon, is_switch: bool, pools: bool, arena: &Arena) -> Result<(), Error> {
+    restore_start_values(p);
+    p.stat_buffs = p.start_stat_buffs;
 
     if p.form_change
         .is_some_and(|fc| fc.reset_on_switch || !is_switch)
@@ -113,17 +157,7 @@ fn energy_order(p: &mut Pokemon) -> ActiveMoves {
     let mut a = ActiveMoves::default();
     let slots = p.charged_moves;
     for id in slots.iter().flatten() {
-        // Each chance buff move has an incrementing buff apply meter that applies the chance buffs once it
-        // crosses each whole number.
-        let m = p.mv_mut(id);
-        if let Some(c) = m.buff_apply_chance
-            && m.has_buffs()
-            && c < 1.0
-        {
-            m.uses_buff_meter = true;
-            // A move with a 50% chance applies on the second activation.
-            m.buff_apply_meter = if c == 0.5 { 0.0 } else { c };
-        }
+        start_buff_meter(p.mv_mut(id));
         a.push(id);
     }
 
