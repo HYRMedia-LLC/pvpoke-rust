@@ -94,10 +94,10 @@ fn rounding() {
 /// switch-locked opponent, else the softer counter; at least 1.
 #[test]
 fn switch_weights() {
-    assert_eq!(switch_weight(300.0, false).0, 4.0); // 3^4 / 20 = 4.05
-    assert_eq!(switch_weight(700.0, true).0, 410.0); // 4.5^4 = 410.06
-    assert_eq!(switch_weight(700.0, false).0, 81.0); // 3^4
-    assert_eq!(switch_weight(50.0, false).0, 1.0);
+    assert_eq!(switch_weight(300.0, false), 4.0); // 3^4 / 20 = 4.05
+    assert_eq!(switch_weight(700.0, true), 410.0); // 4.5^4 = 410.06
+    assert_eq!(switch_weight(700.0, false), 81.0); // 3^4
+    assert_eq!(switch_weight(50.0, false), 1.0);
 }
 
 /// BAD_DECISION_PROTECTION: the options sorted by weight (stable); the second is dropped when the first is more

@@ -18,7 +18,7 @@ pub use aibattle::{
     AiBattle, AiBattleResult, AiBattleRun, AiObserver, Call, DEFAULT_MAX_TIME, NoAiObserver,
     run_ai_battle, run_ai_battle_observed,
 };
-pub use decide::{MoveGuess, SwitchPower, protect_switch_options, switch_weight};
+pub use decide::{MoveGuess, protect_switch_options, switch_weight};
 pub use scenario::{Scenario, ScenarioKind, Scenarios};
 
 /// An error of the Training AI.
