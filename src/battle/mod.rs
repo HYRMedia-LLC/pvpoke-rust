@@ -13,6 +13,9 @@
 //! The timeline (`timeline.rs`) goes to an observer whose `EVENTS` is true (the team ranker's matrix with a
 //! timeline); the battle builds no event otherwise.
 //!
+//! A `RealTimeBattle` (`realtime.rs`, `realtime_step.rs`) is a `Battle` with players on a virtual clock, with the AI
+//! of each side behind the `PlayerAi` trait. It has no human players and no timeline.
+
 mod action;
 mod dp;
 mod dp_queue;
@@ -23,6 +26,8 @@ mod player;
 mod players;
 mod policy;
 mod random;
+mod realtime;
+mod realtime_step;
 mod shield;
 mod simulated;
 mod step;
@@ -31,17 +36,22 @@ mod timing;
 mod usemove;
 mod wouldshield;
 
+#[cfg(test)]
+mod tests;
+
 use std::fmt;
 
 pub use action::{Action, ActionKind, ChargedMove, Gulp};
 pub(crate) use logic::decide_action;
 pub use player::Player;
 pub use players::{Venue, Venues};
-pub use policy::DecisionMethod;
+pub use policy::{DecisionMethod, Override, Policy, ShieldPolicy};
 pub use random::{Mulberry32, Weighted, choose_option};
+pub use realtime::{BattleResult, Phase, PlayerAi, RealTimeBattle};
+pub(crate) use simulated::{set_pair, simulate_cached};
 pub use timeline::{BuffKind, EventKind, Timeline, TimelineEvent, Value};
 
-use crate::pokemon::{self, Arena, MoveId, Pokemon};
+use crate::pokemon::{self, Arena, DamageTable, MoveId, Pokemon};
 
 /// One turn (ms).
 const TURN_MS: i32 = 500;
@@ -59,6 +69,8 @@ const GULP_GULPING_HP_RATIO: f64 = 0.5;
 const SHIELD_DISPLAY_OFFSET: i32 = 8500;
 const INSTANT_DISPLAY_TIME: i32 = 2000;
 const SWITCH_MARKER_TIME: i32 = 45000;
+/// The priority that a switch loses on the turn after a charged move.
+const SWITCH_AFTER_CHARGED_PRIORITY: i32 = 40;
 
 /// The form ids and the species id that the battle rules name.
 const AEGISLASH_SHIELD: &str = "aegislash_shield";
@@ -77,6 +89,8 @@ pub enum Error {
     Pokemon(pokemon::Error),
     /// The battle already has players.
     Players(&'static str),
+    /// A real-time call on a battle that is not set up for it.
+    RealTime(&'static str),
 }
 
 impl fmt::Display for Error {
@@ -86,6 +100,7 @@ impl fmt::Display for Error {
             Error::NoMove => write!(f, "battle: charged action refers to a missing move"),
             Error::Pokemon(e) => write!(f, "battle: {e}"),
             Error::Players(why) => write!(f, "battle: players: {why}"),
+            Error::RealTime(why) => write!(f, "battle: real time: {why}"),
         }
     }
 }
@@ -124,6 +139,8 @@ pub struct Winner {
 pub trait Observer {
     /// Whether the observer takes the timeline events: the battle builds them only then.
     const EVENTS: bool = false;
+    /// Whether it also takes the display-only tap events (`EventKind::is_tap`).
+    const TAPS: bool = Self::EVENTS;
     /// One timeline event (only when `EVENTS` is true).
     fn event(&mut self, _e: TimelineEvent) {}
     /// After the start: the Pokemon of slots 0 and 1.
@@ -149,6 +166,7 @@ pub struct Battle {
     slots: [Option<usize>; 2],
     /// The slots of the battle that runs (set by `start`).
     cell: [usize; 2],
+    table: DamageTable,
 
     // The turn state, reset by start. Times are in ms.
     time: i32,
@@ -184,6 +202,10 @@ pub struct Battle {
     pub rng: Option<Mulberry32>,
     /// Decision method of a simulated battle (`Default` or `Random`).
     pub decision_method: DecisionMethod,
+    /// The choices that replace decisions of a simulated battle.
+    pub policy: Option<Policy>,
+    /// The mode of a `RealTimeBattle`: the AI decides the shields, and chance buffs are random.
+    real_time: bool,
     players: Vec<Player>,
 
     /// The battle that each list Pokemon is attached to.
@@ -219,6 +241,7 @@ impl Battle {
             level_cap: NEW_LEVEL_CAP,
             slots: [None; 2],
             cell: [0, 0],
+            table: DamageTable::default(),
 
             time: 0,
             turns: 0,
@@ -244,6 +267,8 @@ impl Battle {
             dp: dp::Search::default(),
             rng: None,
             decision_method: DecisionMethod::Default,
+            policy: None,
+            real_time: false,
 
             players: Vec::new(),
 
@@ -266,11 +291,17 @@ impl Battle {
         }
     }
 
-    /// `DamageTo`: the damage of move m of list Pokemon a against list Pokemon d, at full charge. The
+    /// `DamageTo`: the damage of move m of list Pokemon a against list Pokemon d, from the damage table. The
     /// league is the one of a's arena (an Aegislash charged move reads its CP).
     #[inline(always)]
     pub(crate) fn damage(&mut self, pk: &[Pokemon], a: usize, d: usize, m: MoveId) -> i32 {
-        pk[a].damage_to(m, &pk[d].defender(), &league_of(self, a))
+        let (index, attacker, defender) = (pk[a].index, &pk[a], &pk[d]);
+        if let Some(damage) = self.table.damage_fast(index, attacker, defender, m) {
+            return damage;
+        }
+        let league = league_of(self, a);
+        self.table
+            .damage_slow(index, attacker, defender, m, &league)
     }
 
     /// `SetCP`: the CP limit; the Pokemon in the slots are initialized for it.
@@ -289,6 +320,7 @@ impl Battle {
     /// Empties both slots (for a new list).
     pub fn clear_pokemon(&mut self) {
         self.slots = [None; 2];
+        self.table.clear();
     }
 
     /// The list index of the Pokemon in each slot.
@@ -312,6 +344,7 @@ impl Battle {
         pk[i].reset_for_battle(&arena)?;
         pk[i].index = slot;
         self.slots[slot] = Some(i);
+        self.table.clear();
         Ok(())
     }
 
@@ -327,7 +360,7 @@ impl Battle {
         pk: &mut [Pokemon],
         obs: &mut O,
     ) -> Result<(), Error> {
-        simulated::run(self, pk, obs)
+        simulated::run(self, pk, [false; 2], obs)
     }
 
     /// The turn number: 1 after the start, the next turn after a battle.
@@ -376,11 +409,12 @@ fn league_of(b: &Battle, i: usize) -> Arena {
     }
 }
 
-fn initialize_slots(b: &Battle, pk: &mut [Pokemon]) -> Result<(), Error> {
+fn initialize_slots(b: &mut Battle, pk: &mut [Pokemon]) -> Result<(), Error> {
     for i in b.slots.into_iter().flatten() {
         let arena = b.arena(pk, i);
         pk[i].initialize_at_cp(&arena)?;
     }
+    b.table.clear();
     Ok(())
 }
 

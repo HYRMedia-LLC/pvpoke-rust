@@ -1,0 +1,94 @@
+//! The rule cases of the team ranker.
+
+use super::*;
+use crate::test_data::game_master as data_gm;
+
+fn member(id: &str) -> Pokemon<'static> {
+    let arena = Arena::new(1500, 50.0);
+    let mut p = Pokemon::new(data_gm(), id, 0, &arena).expect("species");
+    p.initialize_at_cp(&arena).expect("initialize");
+    pokemon::auto_select_moves(&mut p, 2, &arena).expect("moves");
+    p
+}
+
+fn great(cup: &Cup) -> League<'_> {
+    League {
+        cp: 1500,
+        level_cap: None,
+        cup,
+    }
+}
+
+/// A rank call with an empty team or an unknown cup has no result.
+#[test]
+fn rank_errors() {
+    let gm = data_gm();
+    let all = gm.cup_by_name("all").unwrap();
+    let mut pk = vec![member("azumarill")];
+    let mut r = Ranker::new(gm, None);
+    let empty = r.rank(&mut pk, &[], &great(all), &[], Context::Matrix);
+    assert_eq!(empty.unwrap_err(), Error::EmptyTeam);
+    let unknown = Cup {
+        name: "no-such-cup".to_string(),
+        ..Cup::default()
+    };
+    let res = r.rank(&mut pk, &[0], &great(&unknown), &[], Context::Matrix);
+    assert!(matches!(res, Err(Error::UnknownCup(_))));
+}
+
+/// The start energy is the energy of the whole fast moves that fit in the start turns, at most 100; the start
+/// HP is the floor of the HP fraction; the default bait, cooldown, timing and buffs keep the Pokemon not custom.
+#[test]
+fn apply_settings() {
+    let mut p = member("medicham");
+    let fm = p.mv(p.fast_move.unwrap()).clone();
+    for turns in 0..40 {
+        let s = Settings {
+            start_energy: turns,
+            start_hp: 0.5,
+            ..Settings::default()
+        };
+        apply_settings_to_pokemon(&s, &mut p).unwrap();
+        let mut moves = 0;
+        while (moves + 1) * fm.cooldown() <= turns * 500 {
+            moves += 1;
+        }
+        assert_eq!(
+            p.start_energy,
+            (moves * fm.energy_gain()).min(100),
+            "{turns} turns"
+        );
+        assert_eq!(p.start_hp, p.stats.hp / 2);
+    }
+    assert!(!p.is_custom);
+}
+
+/// With `keep_timeline`, each matchup keeps the timeline of its battle, which ends with the faint of a side when
+/// a side has no HP; the ratings are the ratings without a timeline.
+#[test]
+fn matrix_timeline() {
+    let gm = data_gm();
+    let all = gm.cup_by_name("all").unwrap();
+    let rank = |keep: bool| {
+        let mut pk = vec![member("medicham"), member("azumarill")];
+        let mut r = Ranker::new(gm, None);
+        r.targets = vec![0];
+        r.keep_timeline = keep;
+        r.rank(&mut pk, &[1], &great(all), &[], Context::Matrix)
+            .unwrap()
+    };
+    let (with, without) = (rank(true), rank(false));
+    let (m, plain) = (
+        &with.rankings[0].matchups[0],
+        &without.rankings[0].matchups[0],
+    );
+    assert_eq!((m.rating, m.time), (plain.rating, plain.time));
+    assert!(plain.timeline.is_empty());
+    let last = m.timeline.last().expect("a timeline");
+    assert_eq!(last.kind, crate::battle::EventKind::Faint);
+    assert!(
+        m.timeline
+            .iter()
+            .any(|e| matches!(e.kind, crate::battle::EventKind::Fast(..)))
+    );
+}

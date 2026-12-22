@@ -1,7 +1,8 @@
-//! Shield decisions, shield effects and Mimikyu's disguise in a simulated battle.
+//! Shield decisions, shield effects and Mimikyu's disguise.
 
+use super::policy::shield_policy;
 use super::random::{Weighted, choose_option};
-use super::timeline::{push_event, shield_display_time};
+use super::timeline::{NewEvent, push_event, shield_display_time};
 use super::wouldshield::{ShieldDecision, would_shield};
 use super::{
     Battle, CHARGED_MINIGAME_TIME, DecisionMethod, Error, EventKind, Observer,
@@ -18,10 +19,30 @@ const RANDOM_SHIELD_KO75: f64 = 0.75;
 const RANDOM_SHIELD_KO95: f64 = 0.95;
 const RANDOM_SHIELD_BONUS: f64 = 10.0;
 
+/// Whether list Pokemon d, which has a shield, shields move m of a. In a real-time battle that is `force_shields`, the
+/// decision of the AI, while the player of d has a shield. In a simulated battle it is `decide_shield` with the policy.
+pub(super) fn shields_move(
+    b: &mut Battle,
+    pk: &mut [Pokemon],
+    (a, d, m): (usize, usize, MoveId),
+    damage: i32,
+    force_shields: bool,
+) -> Result<bool, Error> {
+    if b.real_time {
+        if !force_shields {
+            return Ok(false);
+        }
+        would_shield(b, pk, a, d, m); // It writes the damage of the move.
+        return Ok(b.players[pk[d].index].shields != 0);
+    }
+    let use_shield = decide_shield(b, pk, a, d, m, damage)?;
+    Ok(shield_policy(b, use_shield, &pk[a], &pk[d], m, damage))
+}
+
 /// `decideShield`: whether list Pokemon d shields move m of a (it can shield). The answer defaults to yes;
 /// `would_shield` always runs (it writes the move's damage), and each later rule that matches sets the
 /// answer, so a later rule overrides an earlier one.
-pub(super) fn decide_shield(
+fn decide_shield(
     b: &mut Battle,
     pk: &mut [Pokemon],
     a: usize,
@@ -168,6 +189,9 @@ pub(super) fn apply_shield<O: Observer>(
     if let Some(p) = b.players.get_mut(pk[d].index) {
         p.use_shield();
     }
+    if b.real_time {
+        pk[d].shields_used += 1;
+    }
     let mut form_changed = false;
     if let Some(fc) = pk[d].form_change
         && fc.trigger == Trigger::ActivateShield
@@ -187,12 +211,14 @@ pub(super) fn apply_shield<O: Observer>(
             b,
             pk,
             obs,
-            EventKind::Shield,
-            "Shield",
-            actor,
-            time,
-            values,
-            true,
+            NewEvent {
+                kind: EventKind::Shield,
+                name: "Shield",
+                actor,
+                time,
+                values,
+                editable: true,
+            },
         );
     }
     shield_display_time(b, display_time);
@@ -225,12 +251,14 @@ pub(super) fn apply_disguise<O: Observer>(
             b,
             pk,
             obs,
-            kind,
-            "Disguise Busted",
-            actor,
-            time,
-            values,
-            true,
+            NewEvent {
+                kind,
+                name: "Disguise Busted",
+                actor,
+                time,
+                values,
+                editable: true,
+            },
         );
     }
     shield_display_time(b, display_time);

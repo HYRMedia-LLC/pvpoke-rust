@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use super::select::{add_new_move, knows_move, remove_move};
-use super::{Arena, Error, MoveSlot, Pokemon, ShadowType, refresh_special};
+use super::{Arena, Error, MoveSlot, Pokemon, ShadowType, refresh_special, stats_changed};
 use crate::damage::{SHADOW_ATK, SHADOW_DEF};
 
 /// `SetShadowType`: shadow as `set_shadow`; normal and purified reset the multipliers and, when the name
@@ -14,6 +14,7 @@ pub fn set_shadow_type(p: &mut Pokemon, t: ShadowType, arena: &Arena) -> Result<
         return set_shadow(p, arena);
     }
     p.shadow_type = t;
+    stats_changed(p);
     p.shadow_atk_mult = 1.0;
     p.shadow_def_mult = 1.0;
     if p.species_name.contains(" (Shadow)") {
@@ -29,6 +30,7 @@ pub fn set_shadow_type(p: &mut Pokemon, t: ShadowType, arena: &Arena) -> Result<
 /// stats do not change; `effective_stat` applies the multipliers.
 pub(super) fn set_shadow(p: &mut Pokemon, arena: &Arena) -> Result<(), Error> {
     p.shadow_type = ShadowType::Shadow;
+    stats_changed(p);
     p.shadow_atk_mult = SHADOW_ATK;
     p.shadow_def_mult = SHADOW_DEF;
     if !p.species_name.contains("Shadow") {

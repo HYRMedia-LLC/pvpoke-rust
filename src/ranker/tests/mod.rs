@@ -1,5 +1,8 @@
 //! Tests of the scoring rules and overall formula.
 
+mod lists;
+mod overall;
+
 use super::encode;
 use super::output::{MovesOut, Moveset, RankEntry};
 use super::overall::overall_score;
@@ -33,7 +36,6 @@ fn matches(ratings: &[(f64, f64)]) -> Vec<Match> {
 #[test]
 fn unbounded_row_score() {
     let board = Board {
-        workers: 1,
         rows: 3,
         targets: &[0, 1],
         weights: &[1.0, 1.0],
@@ -95,7 +97,6 @@ fn unbounded_row_score() {
 #[test]
 fn cutoff_reads_the_row_at_the_target_index() {
     let board = Board {
-        workers: 1,
         rows: 3,
         targets: &[1, 2],
         weights: &[1.0, 1.0],
@@ -134,7 +135,6 @@ fn scoring_passes_by_cup() {
         assert_eq!(iterations(cup), want, "cup {cup}");
     }
     let board = Board {
-        workers: 1,
         rows: 2,
         targets: &[0, 1],
         weights: &[1.0, 1.0],
@@ -148,7 +148,7 @@ fn scoring_passes_by_cup() {
                 totals: vec![],
             })
             .collect();
-        score_passes(&board, &mut rows, n, false).unwrap();
+        score_passes(&board, &mut rows, n, false, 1).unwrap();
         let mut want = 800.0;
         for _ in 0..n {
             want = 700.0 + libm::pow(want - 700.0, 0.5);
@@ -172,10 +172,15 @@ fn overall_score_examples() {
 
 #[test]
 fn parallel_rows_match_the_serial_battles_and_scores() {
-    use super::{Config, MoveSelectMode, RunOptions, Setup, lists, serial};
-    use crate::gamemaster::{GameMaster, rankings};
+    use super::{Config, MoveSelectMode, RunOptions, run};
+    use crate::gamemaster::{GameMaster, Rules, rankings};
+    use std::num::NonZeroUsize;
 
-    let gm = GameMaster::parse(include_bytes!("../../data/gamemaster.json")).unwrap();
+    let gm = GameMaster::parse(
+        include_bytes!("../../../data/gamemaster.json"),
+        Rules::PvPoke,
+    )
+    .unwrap();
     let mut cfg = Config::new(1500, gm.cup_by_name("all").unwrap().clone());
     cfg.species = Some(
         [
@@ -209,10 +214,17 @@ fn parallel_rows_match_the_serial_battles_and_scores() {
     cfg.ranking_data = Some(rankings(registeel).unwrap());
 
     let compare = |cfg: &Config| {
-        let setup = Setup::new(&gm, cfg).unwrap();
         let run = |workers| {
-            let lists = lists::build(&gm, &setup, cfg).unwrap();
-            serial::rank(&setup, lists, RunOptions { matrix: true }, workers).unwrap()
+            let workers = NonZeroUsize::new(workers);
+            run(
+                &gm,
+                cfg,
+                RunOptions {
+                    matrix: true,
+                    workers,
+                },
+            )
+            .unwrap()
         };
         let expected = run(1);
         let actual = run(3);

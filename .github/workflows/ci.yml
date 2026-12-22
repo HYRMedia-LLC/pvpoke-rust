@@ -27,6 +27,8 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: scripts/lint/methods_test.sh
       - run: scripts/lint/methods.sh
+      - run: scripts/lint/exceptions_test.sh
+      - run: scripts/lint/exceptions.sh
       - run: scripts/verify.sh
       - run: cargo build --release --locked
       - run: cargo doc --locked --no-deps

@@ -4,14 +4,21 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use pvpoke_rust::gamemaster::GameMaster;
+use pvpoke_rust::gamemaster::{GameMaster, Rules};
 use pvpoke_rust::ranker::{self, Config, RunOptions};
 
 fn measure(gm: &GameMaster, config: &Config, samples: usize) -> Result<(), ranker::Error> {
     let mut times = Vec::with_capacity(samples);
     for i in 0..samples {
         let start = Instant::now();
-        let result = black_box(ranker::run(gm, config, RunOptions { matrix: true })?);
+        let result = black_box(ranker::run(
+            gm,
+            config,
+            RunOptions {
+                matrix: true,
+                ..RunOptions::default()
+            },
+        )?);
         times.push(start.elapsed());
         if i == 0 {
             println!(
@@ -28,7 +35,7 @@ fn measure(gm: &GameMaster, config: &Config, samples: usize) -> Result<(), ranke
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"))?;
+    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"), Rules::PvPoke)?;
     let cup = gm.cup_by_name("all").ok_or("missing all cup")?;
     let mut full = Config::new(1500, cup.clone());
     full.ranking_data = Some(Vec::new());

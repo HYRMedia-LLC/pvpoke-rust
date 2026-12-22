@@ -2,8 +2,7 @@
 
 use super::matchups::select_key_matchups;
 use super::output::{MatchupOut, MovesOut, Moveset, RankEntry};
-use super::parallel::map_rows;
-use super::rows::{Match, Row};
+use super::rows::{Match, Readout, Row};
 use super::{Error, ScenarioResult, Setup};
 use crate::gamemaster::Scenario;
 use crate::pokemon::{MoveUse, Pokemon, sort_move_uses};
@@ -64,7 +63,6 @@ impl RowScore {
 /// The shape of the scoring: the number of rows, the list index of each target and its weight modifier.
 pub(super) struct Board<'a> {
     pub rows: usize,
-    pub workers: usize,
     pub targets: &'a [usize],
     pub weights: &'a [f64],
 }
@@ -225,6 +223,7 @@ pub(super) fn score_passes(
     rows: &mut [Row],
     iterations: usize,
     switches: bool,
+    threads: usize,
 ) -> Result<Vec<RowScore>, Error> {
     let mut scores: Vec<RowScore> = rows
         .iter()
@@ -232,11 +231,46 @@ pub(super) fn score_passes(
         .collect();
     for n in 0..iterations {
         let best = best_of(&scores);
-        scores = map_rows(rows, board.workers, |i, row| {
-            score_row(board, i, &mut row.matches, &scores, n, best, switches)
-        })?;
+        // Each row reads the scores of the pass and writes only its own matches.
+        let next = map_rows(rows, threads, |i, r| {
+            score_row(board, i, &mut r.matches, &scores, n, best, switches)
+        });
+        scores = next.into_iter().collect::<Result<Vec<_>, _>>()?;
     }
     Ok(scores)
+}
+
+/// `f(i, &mut rows[i])` of each row, in row order: on this thread for `threads` 1, else on that many scoped
+/// threads, each with a run of rows. `f` touches only its own row, so the results do not depend on `threads`.
+fn map_rows<R: Send, T: Send>(
+    rows: &mut [R],
+    threads: usize,
+    f: impl Fn(usize, &mut R) -> T + Sync,
+) -> Vec<T> {
+    if threads <= 1 || rows.len() < 2 {
+        return rows.iter_mut().enumerate().map(|(i, r)| f(i, r)).collect();
+    }
+    let run = rows.len().div_ceil(threads);
+    let f = &f;
+    std::thread::scope(|s| {
+        let handles: Vec<_> = rows
+            .chunks_mut(run)
+            .enumerate()
+            .map(|(c, part)| {
+                s.spawn(move || {
+                    let at = c * run;
+                    part.iter_mut()
+                        .enumerate()
+                        .map(|(k, r)| f(at + k, r))
+                        .collect::<Vec<T>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+            .collect()
+    })
 }
 
 /// `scaleScore`: score as a share of the first score after the sort, floor(score / highest * 1000) / 10. It has
@@ -254,15 +288,13 @@ pub(super) fn scale_score(score: RowScore, highest: RowScore) -> Option<f64> {
 }
 
 /// The chargers factor: fast move pressure and the most carryover energy.
-fn chargers_factor(p: &Pokemon) -> f64 {
-    let fast = p.mv(p.fast_move.expect("the final pass checked the fast move"));
-    let fast_move_dpt = ((f64::from(fast.power()) * fast.stab * p.shadow_atk_mult)
-        * (p.stats.atk / CHARGERS_ATK))
-        / (f64::from(fast.cooldown()) / CHARGERS_COOLDOWN);
-    let min_energy = p
-        .active_charged_moves
+fn chargers_factor(rd: &Readout) -> f64 {
+    let (_, power, stab, cooldown) = rd.fast.expect("the final pass checked the fast move");
+    let fast_move_dpt = ((power * stab * rd.shadow_atk_mult) * (rd.atk / CHARGERS_ATK))
+        / (cooldown / CHARGERS_COOLDOWN);
+    let min_energy = *rd
+        .active_energies
         .iter()
-        .map(|m| p.mv(m).energy())
         .min()
         .expect("a Pokemon with a charged move has an active charged move");
     let maximum_energy_remaining = f64::from(CHARGERS_ENERGY - min_energy);
@@ -274,22 +306,23 @@ fn chargers_factor(p: &Pokemon) -> f64 {
     )
 }
 
-/// Read the final moves of the scenario, then apply the cup overrides.
-fn moveset(setup: &Setup, p: &Pokemon) -> Result<Moveset, Error> {
-    let species_id = p.species_id.as_str();
+/// The moveset of a row from its readout, patched by the cup's override entry (as the file gives it) and two
+/// special cases.
+fn moveset(setup: &Setup, species_id: &str, rd: &Readout) -> Result<Moveset, Error> {
     let missing = || Error::MissingMove(species_id.to_string());
-    let fast = p.fast_move.ok_or_else(missing)?;
-    let first = p.charged_moves.get(0).ok_or_else(missing)?;
-    let mut ids = vec![
-        p.mv(fast).id().to_string(),
-        p.mv(first).id().to_string(),
-        p.charged_moves
+    let fast = rd.fast.ok_or_else(missing)?.0;
+    let first = rd.charged.first().copied().flatten().ok_or_else(missing)?;
+    let mut ids = vec![fast.to_string(), first.to_string()];
+    ids.push(
+        rd.charged
             .get(1)
-            .map_or("none", |m| p.mv(m).id())
+            .copied()
+            .flatten()
+            .unwrap_or("none")
             .to_string(),
-    ];
-    if let Some(third) = p.charged_moves.get(2) {
-        ids.push(p.mv(third).id().to_string());
+    );
+    if let Some(Some(third)) = rd.charged.get(2) {
+        ids.push(third.to_string());
     }
 
     let mut fast_array = false;
@@ -337,17 +370,21 @@ fn moves_out<'gm>(p: &Pokemon<'gm>, totals: &[Option<f64>]) -> MovesOut<'gm> {
     }
 }
 
-/// Score the rows, select key matchups and counters, then scale scores to 100.
+/// The scoring passes, the final pass (the moveset from the readouts, the final score with the
+/// chargers factor, the key matchups and counters), the sort and the scaling of the scores to 100. The work of
+/// each row runs on `threads` threads (`map_rows`).
 pub(super) fn finish<'gm>(
     setup: &Setup,
     board: &Board,
     list: &[Pokemon<'gm>],
     mut rows: Vec<Row>,
+    reads: &[Readout],
     sc: &Scenario,
+    threads: usize,
 ) -> Result<ScenarioResult<'gm>, Error> {
     let passes = iterations(&setup.cup.name);
     let switches = sc.slug == "switches";
-    let scores = score_passes(board, &mut rows, passes, switches)?;
+    let scores = score_passes(board, &mut rows, passes, switches, threads)?;
     let bidoof = setup.cup.name == "bidoof";
     let opponent = |m: &Match| list[board.targets[m.target]].species_id.clone();
     let out_of = |ms: &[Match]| -> Vec<MatchupOut> {
@@ -360,12 +397,12 @@ pub(super) fn finish<'gm>(
             .collect()
     };
 
-    let mut ranked = map_rows(&mut rows, board.workers, |i, row| {
+    let ranked = map_rows(&mut rows, threads, |i, row| {
         let p = &list[i];
-        let moveset = moveset(setup, p)?;
+        let moveset = moveset(setup, &p.species_id, &reads[i])?;
         let mut score = scores[i];
         if sc.slug == "chargers" {
-            let factor = chargers_factor(p);
+            let factor = chargers_factor(&reads[i]);
             score = match score {
                 RowScore::Unbounded if factor == 0.0 => RowScore::NoValue, // unbounded times 0
                 RowScore::Value(v) => RowScore::Value(v * factor),
@@ -386,7 +423,8 @@ pub(super) fn finish<'gm>(
                 score: None,
             },
         ))
-    })?;
+    });
+    let mut ranked = ranked.into_iter().collect::<Result<Vec<_>, Error>>()?;
 
     // Sort the rankings from best to worst, then scale the scores to 100.
     sort_desc_by_key(&mut ranked, |(s, _)| s.key());

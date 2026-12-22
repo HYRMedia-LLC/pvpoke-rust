@@ -1,7 +1,7 @@
 //! Move damage and derived move statistics.
 
 use super::forms::blade_attack;
-use super::{Arena, Defender, MoveId, Pokemon};
+use super::{Arena, Defender, MoveId, Pokemon, stats_changed};
 use crate::damage::{self, STAB};
 
 /// The inputs of the damage formula that depend only on the attacker and the defender: one computation serves
@@ -96,6 +96,7 @@ pub(super) fn initialize_move_with(p: &mut Pokemon, id: MoveId, inputs: Option<&
     };
     if stab != p.mv(id).stab {
         p.mv_mut(id).stab = stab;
+        stats_changed(p);
     }
     let buff_divisor = p.gm.settings.buff_divisor;
     let m = &mut p.moves[id.index()];

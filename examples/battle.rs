@@ -1,12 +1,12 @@
 //! Simulate a Great League battle and rank the same two Pokémon without shields.
 
 use pvpoke_rust::battle::Battle;
-use pvpoke_rust::gamemaster::GameMaster;
+use pvpoke_rust::gamemaster::{GameMaster, Rules};
 use pvpoke_rust::pokemon::{Arena, Pokemon};
 use pvpoke_rust::ranker::{self, Config, RunOptions};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"))?;
+    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"), Rules::PvPoke)?;
     let cup = gm.cup_by_name("all").ok_or("missing all cup")?;
     let closers = gm
         .ranking_scenarios

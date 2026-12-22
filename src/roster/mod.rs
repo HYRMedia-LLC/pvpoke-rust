@@ -6,6 +6,9 @@
 mod filter;
 mod overrides;
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -310,8 +313,14 @@ fn entry_allowed(gm: &GameMaster, d: &PokemonData, id: &str, cp: i32, cup_name: 
     if cp < 2500 && gm.great_league_ineligible.iter().any(|g| g == id) {
         return false;
     }
-    if d.has_tag("duplicateeuic") && cup_name != "euic2027" && gm.rules == Rules::PvPoke {
-        return false;
+    let duplicate1500 = d.has_tag("duplicate1500");
+    match gm.rules {
+        Rules::PvPoke => {
+            (!d.has_tag("duplicateeuic") || cup_name == "euic2027")
+                && (!duplicate1500 || cp == 1500 && matches!(cup_name, "all" | "retro"))
+        }
+        Rules::PvPRank => {
+            !duplicate1500 || cp == 1500 && matches!(cup_name, "all" | "retro" | "halloween")
+        }
     }
-    !d.has_tag("duplicate1500") || cp == 1500 && matches!(cup_name, "all" | "retro")
 }

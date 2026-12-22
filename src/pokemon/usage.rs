@@ -204,8 +204,51 @@ pub fn generate_move_usage_into<'gm>(
     dst.fast.clear();
     dst.charged.clear();
     dst.extra.clear();
-    p.reset_moves(arena);
+    with_pools(p, arena, |p, fast, charged| {
+        usage_of(p, fast, charged, weight_modifier, dst)
+    })
+}
 
+/// The move usage in the order of `fast_move_pool`, `charged_move_pool` and `extra_charged_move_pool`, without the
+/// sorted `MoveUse` lists. The move ids of the pools must be unique (`has_unique_pool_ids`).
+pub(crate) fn generate_aligned_usage(
+    p: &mut Pokemon,
+    weight_modifier: f64,
+    arena: &Arena,
+    out: &mut Vec<AlignedUse>,
+) -> Result<(), Error> {
+    let (charged_total, fast_total) = with_pools(p, arena, compute_raw_usage)?;
+    out.clear();
+    let mut push = |pool: &[MoveId], total: Option<Total>| {
+        out.extend(pool.iter().map(|&m| match share(total, p.mv(m).usage) {
+            Some(v) => AlignedUse::Uses(v * weight_modifier),
+            None => AlignedUse::NoValue,
+        }));
+    };
+    push(&p.fast_move_pool, fast_total);
+    push(&p.charged_move_pool, charged_total);
+    push(&p.extra_charged_move_pool, charged_total);
+    Ok(())
+}
+
+/// Whether the move ids are distinct in the fast pool, and in the charged and extra charged pools together.
+pub(crate) fn has_unique_pool_ids(p: &Pokemon) -> bool {
+    let distinct = |a: &[MoveId], b: &[MoveId]| {
+        let id = |k: usize| p.mv(*a.get(k).unwrap_or_else(|| &b[k - a.len()])).id();
+        let n = a.len() + b.len();
+        (0..n).all(|i| (i + 1..n).all(|j| id(i) != id(j)))
+    };
+    distinct(&p.fast_move_pool, &[]) && distinct(&p.charged_move_pool, &p.extra_charged_move_pool)
+}
+
+/// Calls f with the fast moves and with the charged and extra charged moves of p, after `reset_moves`. The two lists
+/// are the work lists of p, which keep their memory.
+fn with_pools<'gm, T>(
+    p: &mut Pokemon<'gm>,
+    arena: &Arena,
+    f: impl FnOnce(&mut Pokemon<'gm>, &mut [MoveId], &mut [MoveId]) -> T,
+) -> T {
+    p.reset_moves(arena);
     let mut fast = std::mem::take(&mut p.scratch_fast);
     let mut charged = std::mem::take(&mut p.scratch_charged);
     fast.clear();
@@ -213,7 +256,7 @@ pub fn generate_move_usage_into<'gm>(
     charged.clear();
     charged.extend_from_slice(&p.charged_move_pool);
     charged.extend_from_slice(&p.extra_charged_move_pool);
-    let r = usage_of(p, &mut fast, &mut charged, weight_modifier, dst);
+    let r = f(p, &mut fast, &mut charged);
     p.scratch_fast = fast;
     p.scratch_charged = charged;
     r

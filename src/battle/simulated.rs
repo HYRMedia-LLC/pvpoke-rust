@@ -5,7 +5,8 @@ use super::{
     Battle, Error, NoObserver, Observer, Player, StartingValues, TIME_CAP, Venues, Winner,
     alternative_form,
 };
-use crate::pokemon::Pokemon;
+use crate::gamemaster::Trigger;
+use crate::pokemon::{Pokemon, check_moves, reset_for_battle_cached};
 
 impl Battle {
     /// `SetPlayers` on a new simulated battle: the two players (reset), and every one of the `list_len` list
@@ -35,16 +36,55 @@ impl Battle {
     /// `Start` of a simulated battle: both slot Pokemon are reset for the battle, a "battle_start" form change
     /// applies, charged move priority is decided, and the battle is at turn 1.
     pub fn start_simulated(&mut self, pk: &mut [Pokemon]) -> Result<(), Error> {
-        start(self, pk, &mut NoObserver)
+        start(self, pk, [false; 2], &mut NoObserver)
     }
+}
+
+/// Puts list Pokemon i in slot 0 and t in slot 1 before `simulate_cached`: `set_new_pokemon` without the reset that
+/// the start of the battle does again. A Pokemon with a form change is reset, because `scenario_energy` reads its
+/// fast move. `clear_table` is true for a new pair.
+pub(crate) fn set_pair(
+    b: &mut Battle,
+    pk: &mut [Pokemon],
+    (i, t): (usize, usize),
+    clear_table: bool,
+) -> Result<(), Error> {
+    for (slot, x) in [(0, i), (1, t)] {
+        pk[x].set_level_cap(b.level_cap);
+        check_moves(&pk[x])?;
+        if pk[x].form_change.is_some() {
+            let arena = b.arena(pk, x);
+            pk[x].reset_for_battle(&arena)?;
+        } else {
+            pk[x].stat_buffs = pk[x].start_stat_buffs;
+            pk[x].apply_stat_buffs(pk[x].native_stat_buffs);
+        }
+        pk[x].index = slot;
+        b.slots[slot] = Some(x);
+    }
+    if clear_table {
+        b.table.clear();
+    }
+    Ok(())
+}
+
+/// `Battle::simulate`, with the cached reset for each side of `cached` whose moves a battle of the same pair reset
+/// before.
+pub(crate) fn simulate_cached(
+    b: &mut Battle,
+    pk: &mut [Pokemon],
+    cached: [bool; 2],
+) -> Result<(), Error> {
+    run(b, pk, cached, &mut NoObserver)
 }
 
 pub(super) fn run<O: Observer>(
     b: &mut Battle,
     pk: &mut [Pokemon],
+    cached: [bool; 2],
     obs: &mut O,
 ) -> Result<(), Error> {
-    start(b, pk, obs)?;
+    start(b, pk, cached, obs)?;
     let [p, o] = b.cell;
     loop {
         step(b, pk, obs)?;
@@ -77,36 +117,21 @@ pub(super) fn run<O: Observer>(
     Ok(())
 }
 
-/// `start`: both Pokemon are reset (slot 0 then 1), a "battle_start" form change applies (Minior's Meteor
-/// Form), the starting values are recorded, charged move priority is decided (CMP: the Pokemon with the
-/// higher attack moves first, or both Cramorant), and the turn state is cleared.
+/// `start`: both Pokemon are reset (slot 0 then 1; `cached` as in `simulate_cached`), a "battle_start" form change
+/// applies (Minior's Meteor Form), the starting values are recorded, charged move priority is decided (CMP: the
+/// Pokemon with the higher attack moves first, or both Cramorant), and the turn state is cleared.
 pub(super) fn start<O: Observer>(
     b: &mut Battle,
     pk: &mut [Pokemon],
+    cached: [bool; 2],
     obs: &mut O,
 ) -> Result<(), Error> {
-    let mut cell = [0; 2];
-    let slot0 = b.slots[0].ok_or(Error::NoPokemon)?;
-    let slot1 = b.slots[1].ok_or(Error::NoPokemon)?;
-    for (k, c) in cell.iter_mut().enumerate() {
-        let i = if k == 0 { slot0 } else { slot1 };
-        *c = i;
-        let arena = b.arena(pk, i);
-        pk[i].reset_for_battle(&arena)?;
-        // A "battle_start" form change (Minior: Meteor Form) applies in a simulated battle only.
-        if let Some(fc) = pk[i].form_change
-            && fc.trigger == crate::gamemaster::Trigger::BattleStart
-        {
-            let arena = b.arena(pk, i);
-            pk[i].change_form(alternative_form(fc), &arena)?;
-        }
-        b.starting_values[k] = StartingValues {
-            hp: pk[i].hp,
-            energy: pk[i].energy,
-        };
-    }
-    b.cell = cell;
-    let [p, o] = cell;
+    b.cell = [
+        b.slots[0].ok_or(Error::NoPokemon)?,
+        b.slots[1].ok_or(Error::NoPokemon)?,
+    ];
+    let [p, o] = b.cell;
+    reset_pair(b, pk, cached)?;
     b.use_priority = pk[p].stats.atk != pk[o].stats.atk
         || pk[p].special.is_cramorant() && pk[o].special.is_cramorant();
 
@@ -122,4 +147,52 @@ pub(super) fn start<O: Observer>(
     b.actions.clear();
     obs.start(&pk[p], &pk[o]);
     Ok(())
+}
+
+/// Resets both Pokemon, records their starting values, and gives the table the damage of their moves. A reset
+/// computes that damage against the opponent of the moment: it is valid when the opponent does not change after it.
+/// Without a cached reset the table starts empty: the caller can change a stat between two battles.
+fn reset_pair(b: &mut Battle, pk: &mut [Pokemon], cached: [bool; 2]) -> Result<(), Error> {
+    if cached == [false; 2] {
+        b.table.clear();
+    }
+    let mut valid_for = [None; 2];
+    let mut form_changed = false;
+    for k in 0..2 {
+        let (i, opponent) = (b.cell[k], b.cell[1 - k]);
+        let version = pk[opponent].dmg_ver;
+        if !(cached[k] && reset_for_battle_cached(&mut pk[i], &b.table, k, version)) {
+            valid_for[k] = (pk[opponent].stat_buffs[1] == 0).then_some(version);
+            form_changed |= reset_for_start(b, pk, i)?;
+        }
+        b.starting_values[k] = StartingValues {
+            hp: pk[i].hp,
+            energy: pk[i].energy,
+        };
+    }
+    if form_changed {
+        return Ok(());
+    }
+    for (k, version) in valid_for.into_iter().enumerate() {
+        let (attacker, defender) = (&pk[b.cell[k]], &pk[b.cell[1 - k]]);
+        if version == Some(defender.dmg_ver) {
+            b.table.seed_base(k, attacker, defender);
+        }
+    }
+    Ok(())
+}
+
+/// Resets list Pokemon i. In a simulated battle, a "battle_start" form change (Minior: Meteor Form) applies: it
+/// returns whether one did.
+fn reset_for_start(b: &Battle, pk: &mut [Pokemon], i: usize) -> Result<bool, Error> {
+    let arena = b.arena(pk, i);
+    pk[i].reset_for_battle(&arena)?;
+    match pk[i].form_change {
+        Some(fc) if fc.trigger == Trigger::BattleStart && !b.real_time => {
+            let arena = b.arena(pk, i);
+            pk[i].change_form(alternative_form(fc), &arena)?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
 }

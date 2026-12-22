@@ -333,7 +333,7 @@ fn ready_cycle_move(p: &Pokemon, selected: MoveId) -> Option<MoveId> {
 /// Searches for the best move plan and selects its move.
 fn planned_move(b: &mut Battle, pk: &mut [Pokemon], p: usize, o: usize) -> Option<MoveId> {
     let league = Arena::new(b.cp, b.level_cap);
-    if !b.dp.run(&league, pk, p, o, b.turns) {
+    if !b.dp.run(&mut b.table, &league, pk, p, o, b.turns) {
         return None;
     }
     let mut plan = std::mem::take(&mut b.dp.plan);
@@ -396,7 +396,7 @@ fn survival(
                     continue;
                 }
                 if opp_cm_dmg[ci] < 0 {
-                    opp_cm_dmg[ci] = opp.damage_to(om, &poke.defender(), &league_o);
+                    opp_cm_dmg[ci] = b.table.damage(opp.index, opp, poke, om, &league_o);
                 }
                 let move_damage = opp_cm_dmg[ci];
                 if move_damage >= cur.hp {

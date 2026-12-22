@@ -325,12 +325,23 @@ const SIM_OVERALL_EXP: f64 = 1.5;
 
 /// `Similarity`: how similar two Pokemon are. It stores the traits it generates for each compared Pokemon (by
 /// list index), which the caller can pass back to a later comparison.
-#[derive(Clone, Debug, Default)]
-pub struct Similarity {
+#[derive(Clone, Debug)]
+pub struct Similarity<'r> {
+    cp: i32,
+    rankings: Option<&'r [RankingEntry]>,
     traits: HashMap<usize, Traits>,
 }
 
-impl Similarity {
+impl<'r> Similarity<'r> {
+    /// `cp` and `rankings` are those of `generate_traits`.
+    pub fn new(cp: i32, rankings: Option<&'r [RankingEntry]>) -> Similarity<'r> {
+        Similarity {
+            cp,
+            rankings,
+            traits: HashMap::new(),
+        }
+    }
+
     /// The traits stored for list Pokemon i by an earlier `calculate`.
     pub fn traits(&self, i: usize) -> Option<&Traits> {
         self.traits.get(&i)
@@ -339,9 +350,7 @@ impl Similarity {
     /// `Calculate`: how similar list Pokemon p is to `own` (shared types, fast move, charged moves and traits).
     /// `traits` are the traits that p's traits are compared with; `None` generates the traits of `own`. The
     /// traits of p are stored. It is -1 when p and `own` are the same species (shadow or not). With
-    /// `factor_ranking`, a p with an overall ranking score is weighted by score^1.5. `cp` and `rankings` are
-    /// those of `generate_traits`.
-    #[allow(clippy::too_many_arguments)]
+    /// `factor_ranking`, a p with an overall ranking score is weighted by score^1.5.
     pub fn calculate(
         &mut self,
         own: &Pokemon,
@@ -349,8 +358,6 @@ impl Similarity {
         p: usize,
         traits: Option<&Traits>,
         factor_ranking: bool,
-        cp: i32,
-        rankings: Option<&[RankingEntry]>,
     ) -> Result<f64, Error> {
         let q = &pk[p];
         if q.species_id.replacen("_shadow", "", 1) == own.species_id.replacen("_shadow", "", 1) {
@@ -380,11 +387,11 @@ impl Similarity {
         let traits = match traits {
             Some(t) => t,
             None => {
-                own_traits = generate_traits(own, cp, rankings)?;
+                own_traits = generate_traits(own, self.cp, self.rankings)?;
                 &own_traits
             }
         };
-        let pt = generate_traits(q, cp, rankings)?;
+        let pt = generate_traits(q, self.cp, self.rankings)?;
         for &a in &pt.pros {
             for &b in &traits.pros {
                 if a == b {

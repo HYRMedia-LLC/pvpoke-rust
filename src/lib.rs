@@ -8,3 +8,6 @@ pub mod ranker;
 pub mod roster;
 pub mod teamranker;
 pub mod training;
+
+#[cfg(test)]
+mod test_data;

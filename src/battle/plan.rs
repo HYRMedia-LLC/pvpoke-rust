@@ -81,14 +81,14 @@ pub(super) fn select_from_plan(
         return None;
     }
 
-    // Aegislash builds energy in Shield Form while its
-    // best charged move does not knock out.
+    // Aegislash builds energy in Shield Form: in a real-time battle always, in a simulated battle while its best
+    // charged move does not knock out.
     let q = &pk[p];
     if q.special.is_aegislash_shield()
         && f64::from(q.energy) < ENERGY_CAP_F - f64::from(q.mv(fast_of(q)).energy_gain()) / 2.0
     {
         let best = q.best_charged_move.expect("active moves have a best move");
-        if q.mv(best).damage < pk[o].hp {
+        if b.real_time || q.mv(best).damage < pk[o].hp {
             return None;
         }
     }

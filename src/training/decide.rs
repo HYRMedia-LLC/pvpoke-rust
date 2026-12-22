@@ -85,6 +85,15 @@ pub fn switch_weight(average: f64, locked: bool) -> (f64, SwitchPower) {
     (weight.max(1.0), SwitchPower { base, power })
 }
 
+/// The charged move that an AI expects from the attacker.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MoveGuess {
+    /// The charged moves that the attacker can use with its guessed energy, by damage (descending, stable).
+    pub moves: Vec<MoveId>,
+    /// The weight of each move. The name of an option is its index in `moves`.
+    pub options: Vec<Weighted<usize>>,
+}
+
 impl Ai<'_> {
     /// `DecideSwitch`: the team index of the Pokemon to switch to. Each living bench Pokemon gets a weight from
     /// its NO_BAIT scenario against the opponent; BAD_DECISION_PROTECTION drops a clearly worse second choice;
@@ -154,11 +163,11 @@ impl Ai<'_> {
             .run_scenario(b, pk, ScenarioKind::NoBait, defender, attacker)?
             .average;
 
-        let (moves, guess) = self.move_guess(b, pk, attacker, defender)?;
-        if guess.is_empty() {
+        let guess = self.move_guess(b, pk, attacker, defender)?;
+        if guess.options.is_empty() {
             return Err(Error::NoOptions);
         }
-        let m = moves[choose_option(b.random(), &guess).name]; // The guessed move of the attacker.
+        let m = guess.moves[choose_option(b.random(), &guess.options).name]; // The guessed move of the attacker.
 
         let player = &b.players()[self.side];
         let remaining = player.remaining_pokemon(pk);
@@ -271,14 +280,13 @@ impl Ai<'_> {
     /// The move guess of `decide_shield`: the guessed energy of the attacker (one draw), the charged moves that
     /// it affords sorted by damage (descending, stable), and their weighted options (name = index into the
     /// moves).
-    #[allow(clippy::type_complexity)]
     pub fn move_guess(
         &self,
         b: &mut Battle,
         pk: &[Pokemon],
         attacker: usize,
         defender: usize,
-    ) -> Result<(Vec<MoveId>, Vec<Weighted<usize>>), Error> {
+    ) -> Result<MoveGuess, Error> {
         // In i64: a large range of an archetype file must not overflow.
         let range = i64::from(self.props.energy_guess_range);
         let estimate = i64::from(pk[attacker].energy)
@@ -334,7 +342,7 @@ impl Ai<'_> {
             }
             options.push(Weighted { name: i, weight });
         }
-        Ok((moves, options))
+        Ok(MoveGuess { moves, options })
     }
 
     /// `DecideAction`: the action of the AI's Pokemon this turn. It attaches the Pokemon to the live battle

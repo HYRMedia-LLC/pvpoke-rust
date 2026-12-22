@@ -166,25 +166,30 @@ pub(super) fn shield_display_time(b: &Battle, display_time: &mut i32) {
     }
 }
 
+/// The fields of a new event that its caller knows.
+pub(super) struct NewEvent<'n> {
+    pub kind: EventKind,
+    pub name: &'n str,
+    pub actor: usize,
+    pub time: i32,
+    pub values: Vec<Value>,
+    pub editable: bool,
+}
+
 /// `pushEvent`: an event at the current turn (values [0] when there are none). The caller checks
 /// `O::EVENTS` before it builds the values.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn push_event<O: Observer>(
-    b: &Battle,
-    pk: &[Pokemon],
-    obs: &mut O,
-    kind: EventKind,
-    name: &str,
-    actor: usize,
-    time: i32,
-    values: Vec<Value>,
-    editable: bool,
-) {
-    let values = if values.is_empty() {
-        vec![Value::Int(0)]
-    } else {
-        values
-    };
+pub(super) fn push_event<O: Observer>(b: &Battle, pk: &[Pokemon], obs: &mut O, e: NewEvent) {
+    let NewEvent {
+        kind,
+        name,
+        actor,
+        time,
+        mut values,
+        editable,
+    } = e;
+    if values.is_empty() {
+        values.push(Value::Int(0));
+    }
     let [slot0, slot1] = b.cell;
     obs.event(TimelineEvent {
         kind,

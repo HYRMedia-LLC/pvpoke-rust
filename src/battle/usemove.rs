@@ -1,8 +1,9 @@
 //! Move damage, shields, stat changes and form changes.
 
-use super::shield::{apply_disguise, apply_shield, decide_shield};
+use super::policy::buff_policy;
+use super::shield::{apply_disguise, apply_shield, shields_move};
 use super::step::new_action;
-use super::timeline::{BuffKind, move_values, push_event};
+use super::timeline::{BuffKind, NewEvent, move_values, push_event};
 use super::{
     AEGISLASH_SHIELD_GAIN, ActionKind, Battle, CHARGED_MINIGAME_TIME, CRAMORANT, CRAMORANT_GORGING,
     CRAMORANT_GULPING, ChargedMove, ENERGY_CAP, Error, EventKind, GULP_GULPING_HP_RATIO, Gulp,
@@ -12,6 +13,7 @@ use super::{
 use crate::gamemaster::{FormChange, FormChangeEffect, Trigger};
 use crate::pokemon::{BuffTarget, FaintSource, MoveId, MoveTags, Pokemon};
 
+/// The buff chance modifier of a simulated battle: chance buffs are deterministic. A real-time battle has none.
 const BUFF_CHANCE_SIMULATED: f64 = -1.0;
 
 /// Whether the form change names the move: "ANY" or its id.
@@ -72,6 +74,21 @@ pub(super) fn use_move<O: Observer>(
     m: MoveId,
     obs: &mut O,
 ) -> Result<(), Error> {
+    use_move_shielded(b, pk, a, d, m, false, obs)
+}
+
+/// `use_move`. In a real-time battle the defender shields only when `force_shields` (the AI's decision) and its player
+/// has a shield, a charged move against a fainted defender clears the action queues, the Gulp Missile turns the turn
+/// counter back, and a faint clears the queue.
+pub(super) fn use_move_shielded<O: Observer>(
+    b: &mut Battle,
+    pk: &mut [Pokemon],
+    a: usize,
+    d: usize,
+    m: MoveId,
+    force_shields: bool,
+    obs: &mut O,
+) -> Result<(), Error> {
     let u = MoveInUse::new(pk, a, m);
     let changed_before = change_form_before_attack(b, pk, u)?;
 
@@ -82,7 +99,8 @@ pub(super) fn use_move<O: Observer>(
     if u.charged {
         pk[a].energy -= pk[a].mv(m).energy();
         start_charged_move(b, pk, u, obs);
-        if pk[d].shields > 0 && !u.instant && decide_shield(b, pk, a, d, m, damage)? {
+        if pk[d].shields > 0 && !u.instant && shields_move(b, pk, (a, d, m), damage, force_shields)?
+        {
             damage = apply_shield(b, pk, d, damage, &mut display_time, obs)?;
             used_shield = true;
         }
@@ -94,6 +112,10 @@ pub(super) fn use_move<O: Observer>(
             && !u.instant
         {
             damage = apply_disguise(b, pk, d, damage, &mut display_time, obs);
+        }
+        if b.real_time && pk[d].hp <= 0 {
+            b.turn_actions.clear();
+            b.queued.clear();
         }
     } else {
         let p = &mut pk[a];
@@ -141,12 +163,14 @@ pub(super) fn use_move<O: Observer>(
             b,
             pk,
             obs,
-            kind,
-            name,
-            actor,
-            display_time,
-            values,
-            editable,
+            NewEvent {
+                kind,
+                name,
+                actor,
+                time: display_time,
+                values,
+                editable,
+            },
         );
     }
 
@@ -156,6 +180,9 @@ pub(super) fn use_move<O: Observer>(
         } else {
             FaintSource::Fast
         });
+        if b.real_time {
+            b.queued.clear();
+        }
     }
     Ok(())
 }
@@ -210,12 +237,24 @@ fn start_charged_move<O: Observer>(b: &mut Battle, pk: &[Pokemon], u: MoveInUse,
     }
     if O::EVENTS {
         b.display_time += charged_move_time;
-        if !u.instant {
+        if O::TAPS && !u.instant {
             let p = &pk[u.a];
             let kind = EventKind::Swipe(p.mv(u.m).move_type());
             for i in 0..8 {
                 let (time, values) = (b.time + 1000 * i, vec![Value::Int(i)]);
-                push_event(b, pk, obs, kind, "Swipe", p.index, time, values, true);
+                push_event(
+                    b,
+                    pk,
+                    obs,
+                    NewEvent {
+                        kind,
+                        name: "Swipe",
+                        actor: p.index,
+                        time,
+                        values,
+                        editable: true,
+                    },
+                );
             }
         }
     }
@@ -283,6 +322,11 @@ fn insert_gulp_missile(b: &mut Battle, p: &Pokemon) {
     let ai = new_action(b, kind, p.index, p.priority);
     let at = b.action_index.min(b.turn_actions.len());
     b.turn_actions.insert(at, ai);
+    // In a real-time battle the move resolves in a timer after the step. The turn goes back so that the next step
+    // keeps the action.
+    if b.real_time {
+        b.turns -= 1;
+    }
 }
 
 /// The form change of list Pokemon d after the damage of a charged move.
@@ -297,6 +341,9 @@ fn change_form_after_damage(b: &Battle, pk: &mut [Pokemon], d: usize) -> Result<
     Ok(())
 }
 
+/// The stat changes of move m. Certain ones always apply. A chance below 1 applies each time the meter of the move
+/// passes a whole number in a simulated battle, and by the roll in a real-time battle. It returns the kind of the stat
+/// changes that applied.
 fn apply_move_buffs(
     b: &mut Battle,
     pk: &mut [Pokemon],
@@ -307,15 +354,20 @@ fn apply_move_buffs(
     if !pk[a].mv(m).has_buffs() {
         return None;
     }
-    let mut buff_roll = b.random() + BUFF_CHANCE_SIMULATED;
+    let mut buff_roll = b.random();
+    let simulated = !b.real_time;
+    if simulated {
+        buff_roll += BUFF_CHANCE_SIMULATED;
+    }
     let mv = pk[a].mv_mut(m);
     let certain = mv.certain_buffs();
-    if certain {
+    if certain && simulated {
         buff_roll += 1.0; // Force guaranteed buffs.
     }
     if let Some(chance) = mv.buff_apply_chance
         && chance < 1.0
         && mv.uses_buff_meter
+        && simulated
     {
         let start_apply_count = mv.buff_apply_meter.floor();
         mv.buff_apply_meter += chance;
@@ -325,7 +377,7 @@ fn apply_move_buffs(
     }
     let apply = certain || mv.buff_apply_chance.is_some_and(|c| buff_roll > 1.0 - c);
     let (target, buffs, own, theirs) = (mv.buff_target, mv.buffs, mv.buffs_self, mv.buffs_opponent);
-    if !apply {
+    if !buff_policy(b, apply, &pk[a], m) {
         return None;
     }
     match target {
@@ -387,12 +439,14 @@ fn hp_form_change<O: Observer>(
             b,
             pk,
             obs,
-            kind,
-            "Form Change",
-            actor,
-            time,
-            vec![Value::Text(text)],
-            true,
+            NewEvent {
+                kind,
+                name: "Form Change",
+                actor,
+                time,
+                values: vec![Value::Text(text)],
+                editable: true,
+            },
         );
     }
     b.round_form_animation = true;

@@ -1,21 +1,25 @@
 //! Rank the Pokemon in a cup with PvPoke's scenario and overall scoring rules.
-//! A battle can change a Pokemon's form and moves before its next matchup.
-//! These battles run in order. Large cups can run independent battles in parallel.
+//!
+//! A battle can change the form, the name and the moves of a Pokemon, and the ranking reads them: the species name
+//! when a row starts, and the moves after the last matchup. `plan.rs` finds the battles that give these values, so
+//! worker threads (`workers.rs`) play the battles in any order and give the result of a run on one thread.
 
+mod commit;
 mod lists;
 mod matchups;
 mod output;
 mod overall;
-mod parallel;
 mod pipeline;
+mod plan;
 mod rows;
 mod score;
-mod serial;
+mod workers;
 
 #[cfg(test)]
 mod tests;
 
 use std::fmt;
+use std::num::NonZeroUsize;
 
 pub use output::{MatchupOut, Matrix, MovesOut, Moveset, RankEntry, encode};
 pub use overall::{OVERALL_CATEGORIES, OverallEntry, OverallResult, OverallStats, build_overall};
@@ -88,11 +92,14 @@ impl Config {
     }
 }
 
-/// Optional outputs of a ranking run.
+/// Options of a run. They never change the ranking.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RunOptions {
     /// Keep the rating matrix of each scenario.
     pub matrix: bool,
+    /// The threads that play the battles. 1 runs them on the calling thread, which a target without threads needs.
+    /// `None` selects a count from the size of the cup and the CPU count.
+    pub workers: Option<NonZeroUsize>,
 }
 
 /// The ranking of one scenario.
@@ -116,6 +123,8 @@ pub struct RunResult<'gm> {
 /// An error of a ranking run.
 #[derive(Debug)]
 pub enum Error {
+    /// The observer stopped the run.
+    Canceled,
     /// A cup name that is not custom and not in the gamemaster.
     UnknownCup(String),
     /// Force mode without ranking data, or a data file that is missing.
@@ -150,6 +159,7 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::Canceled => write!(f, "ranker: run canceled"),
             Error::UnknownCup(c) => write!(f, "ranker: unknown cup {c:?}"),
             Error::NoRankingData(s) => write!(f, "ranker: no ranking data {s}"),
             Error::EmptyRanking => write!(f, "ranker: empty pokemon list"),
@@ -198,20 +208,52 @@ pub fn run<'gm>(
     cfg: &Config,
     opt: RunOptions,
 ) -> Result<RunResult<'gm>, Error> {
-    let setup = Setup::new(gm, cfg)?;
-    let lists = lists::build(gm, &setup, cfg)?;
-    let workers = parallel::workers(lists.list.len(), lists.targets.len());
-    serial::rank(&setup, lists, opt, workers)
+    run_observed(gm, cfg, opt, None)
 }
 
-/// The species that a run can rank, in the same order as the run's Pokemon list.
-pub fn pokemon_list(gm: &GameMaster, cfg: &Config) -> Result<Vec<String>, Error> {
+/// Follows a run and can stop it. The threads of the run call it.
+pub trait RunObserver: Sync {
+    /// Whether the run must stop. The run then returns `Error::Canceled`.
+    fn canceled(&self) -> bool;
+    /// `done` of the `total` Pokemon of a scenario have their battles.
+    fn progress(&self, scenario: &str, done: usize, total: usize);
+}
+
+/// `run` with an observer.
+pub fn run_observed<'gm>(
+    gm: &'gm GameMaster,
+    cfg: &Config,
+    opt: RunOptions,
+    observer: Option<&dyn RunObserver>,
+) -> Result<RunResult<'gm>, Error> {
+    check_canceled(observer)?;
     let setup = Setup::new(gm, cfg)?;
-    Ok(lists::build(gm, &setup, cfg)?
-        .list
-        .into_iter()
-        .map(|p| p.species_id)
-        .collect())
+    let lists = lists::build(gm, &setup, cfg)?;
+    let workers = opt.workers.map_or_else(
+        || workers::default_workers(lists.list.len(), lists.targets.len()),
+        NonZeroUsize::get,
+    );
+    let ranker = commit::Ranker::new(&setup, lists);
+    workers::rank(&ranker, workers, opt, observer)
+}
+
+fn check_canceled(observer: Option<&dyn RunObserver>) -> Result<(), Error> {
+    match observer {
+        Some(o) if o.canceled() => Err(Error::Canceled),
+        _ => Ok(()),
+    }
+}
+
+/// The Pokemon that a run can rank, in the order of the run and with the moves of the run.
+pub fn pokemon<'gm>(gm: &'gm GameMaster, cfg: &Config) -> Result<Vec<Pokemon<'gm>>, Error> {
+    let setup = Setup::new(gm, cfg)?;
+    Ok(lists::build(gm, &setup, cfg)?.list)
+}
+
+/// The species ids of `pokemon`.
+pub fn pokemon_list(gm: &GameMaster, cfg: &Config) -> Result<Vec<String>, Error> {
+    let list = pokemon(gm, cfg)?;
+    Ok(list.into_iter().map(|p| p.species_id).collect())
 }
 
 /// The settings of a run that every scenario reads: the cup (with `Config::exclude_low`), the league, the
