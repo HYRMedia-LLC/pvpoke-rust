@@ -13,7 +13,7 @@ use super::{
 use crate::battle::{Battle, Timeline, TimelineEvent};
 use crate::damage::Type;
 use crate::gamemaster::{Cup, GameMaster, GroupEntry, RankingEntry};
-use crate::pokemon::{Arena, ChargedSlots, MoveId, Pokemon};
+use crate::pokemon::{Arena, ChargedSlots, MoveId, Pokemon, select_recommended_moveset};
 use crate::roster::{self, ListOptions};
 
 /// The purpose of a rank call. It selects the move and settings rules and, through the sticky context of the
@@ -99,6 +99,16 @@ pub struct RankResult {
     pub csv: String,
 }
 
+/// The battles of a `rank` call.
+#[derive(Clone, Copy, Debug)]
+pub struct League<'c> {
+    pub cp: i32,
+    /// The level cap of the battles, when the gamemaster cup has none.
+    pub level_cap: Option<f64>,
+    /// A cup that is not custom must be in the gamemaster.
+    pub cup: &'c Cup,
+}
+
 /// Rates teams. It holds one page session: the sticky context, the accumulated CSV text and the settings
 /// persist across `rank` calls.
 #[derive(Clone, Debug)]
@@ -151,18 +161,13 @@ impl<'a> Ranker<'a> {
     }
 
     /// `Rank`: each target (`targets`, or every Pokemon of the cup that is not in `exclusion`, added to the
-    /// list) against each team member. `level_cap` sets the level cap of the battle unless the gamemaster cup
-    /// has one. `ctx` sets the sticky context unless it is `Context::None`; the sticky context selects the sort
+    /// list) against each team member. `ctx` sets the sticky context unless it is `Context::None`; the sticky context selects the sort
     /// order (by score for the team builder and counters, by rating ascending for battle, else the list order).
-    /// A cup that is not custom must be in the gamemaster.
-    #[allow(clippy::too_many_arguments)]
     pub fn rank(
         &mut self,
         pk: &mut Vec<Pokemon<'a>>,
         team: &[usize],
-        cp: i32,
-        level_cap: Option<f64>,
-        cup: &Cup,
+        league: &League,
         exclusion: &[String],
         ctx: Context,
     ) -> Result<RankResult, Error> {
@@ -172,20 +177,11 @@ impl<'a> Ranker<'a> {
         if team.is_empty() {
             return Err(Error::EmptyTeam);
         }
-        // The arena cup: the gamemaster cup of the name (its level cap applies), or the custom cup.
-        let (arena_cup, level_cap) = if cup.name == CUSTOM_CUP {
-            (cup, level_cap.unwrap_or(DEFAULT_LEVEL_CAP))
-        } else {
-            let c = self
-                .gm
-                .cup_by_name(&cup.name)
-                .ok_or_else(|| Error::UnknownCup(cup.name.clone()))?;
-            let l = cup_level_cap(c).or(level_cap).unwrap_or(DEFAULT_LEVEL_CAP);
-            (c, l)
-        };
-        let mut b = Battle::new();
-        b.cp = cp;
-        b.level_cap = level_cap;
+        let League { cp, cup, .. } = *league;
+        let (arena_cup, level_cap) = self.arena_cup(cup, league.level_cap)?;
+        let mut battle = Battle::new();
+        battle.cp = cp;
+        battle.level_cap = level_cap;
 
         if team.len() == 1 {
             self.csv = "Pokemon,Battle Rating,Energy Remaining,HP Remaining".to_string();
@@ -206,142 +202,22 @@ impl<'a> Ranker<'a> {
         };
         list.retain(|&i| !exclusion.contains(&pk[i].species_id));
 
-        let mut csv = std::mem::take(&mut self.csv);
-        // The shield counts of each battle: [0] the team member, [1] the rated Pokemon.
-        let shield_tests: &[[i32; 2]] = match self.shield_mode {
-            ShieldMode::Single => &[[self.overrides[0].shields, self.overrides[1].shields]],
-            ShieldMode::Average => &[[0, 0], [1, 1]],
+        let mut run = Run {
+            battle,
+            team,
+            ctx,
+            shields: match self.shield_mode {
+                ShieldMode::Single => &[[self.overrides[0].shields, self.overrides[1].shields]],
+                ShieldMode::Average => &[[0, 0], [1, 1]],
+            },
+            team_ratings: vec![Vec::with_capacity(list.len()); team.len()],
+            csv: std::mem::take(&mut self.csv),
         };
-        let scenarios = shield_tests.len() as f64;
-        let team_len = team.len() as f64;
-        let mut team_ratings = vec![Vec::with_capacity(list.len()); team.len()];
         let mut rankings = Vec::with_capacity(list.len());
-
-        for (row, &p) in list.iter().enumerate() {
-            if self.targets.is_empty() && self.recommend_move_usage {
-                let arena = b.arena(pk, p);
-                pk[p].select_recommended_moveset(self.rankings, &arena)?;
-            }
-            let moveset = moveset_string(&pk[p])?;
-            write!(csv, "\n{} {moveset}", pk[p].species_name).unwrap();
-            let mut c = Candidate {
-                pokemon: p,
-                species_id: pk[p].species_id.clone(),
-                species_name: String::new(),
-                types: pk[p].types,
-                rating: 0,
-                op_rating: 0,
-                score: 0.0,
-                matchup_alt_score: 0.0,
-                overall: 0.0,
-                index: row,
-                moveset: Moveset {
-                    fast_move: pk[p].fast_move.ok_or(Error::NoFastMove)?,
-                    charged_moves: pk[p].charged_moves,
-                },
-                matchups: Vec::with_capacity(team.len()),
-            };
-
-            let (mut avg, mut matchup_score, mut matchup_alt_score) = (0.0, 0.0, 0.0);
-            let mut opponent_rating = 0;
-            for (n, &o) in team.iter().enumerate() {
-                pk[o].index = 1;
-                b.set_new_pokemon(pk, p, 0)?;
-                b.set_new_pokemon(pk, o, 1)?;
-
-                // Force best moves on counters but not on the user's selected Pokemon.
-                if ctx != Context::TeamCounters
-                    && ctx != Context::Matrix
-                    && team.len() > 1
-                    && self.recommend_move_usage
-                {
-                    let arena = b.arena(pk, o);
-                    pk[o].select_recommended_moveset(self.rankings, &arena)?;
-                }
-                apply_settings_to_pokemon(&self.overrides[1], &mut pk[p])?;
-                if ctx == Context::Matrix || ctx == Context::TeamCounters {
-                    apply_settings_to_pokemon(&self.overrides[0], &mut pk[o])?;
-                }
-                if self.overrides[1].bait != 1 {
-                    pk[p].is_custom = true;
-                }
-                if self.overrides[0].bait != 1 {
-                    pk[o].is_custom = true;
-                }
-                if pk[p].stats.hp <= 0 || pk[o].stats.hp <= 0 {
-                    let (a, d) = (pk[p].species_id.clone(), pk[o].species_id.clone());
-                    return Err(Error::NoMaxHp(a, d));
-                }
-
-                let (mut poke_rating, mut op_sum) = (0, 0.0);
-                let mut shield_ratings = [0; 2];
-                let mut timeline = Timeline::default();
-                for (k, shields) in shield_tests.iter().enumerate() {
-                    pk[p].set_shields(shields[1]);
-                    pk[o].set_shields(shields[0]);
-                    if self.keep_timeline {
-                        b.simulate_observed(pk, &mut timeline)?;
-                    } else {
-                        b.simulate(pk)?;
-                    }
-                    let (x, y) = (&pk[p], &pk[o]);
-                    let rating = match_rating(x.hp, x.stats.hp, y.hp, y.stats.hp);
-                    let op = match_rating(y.hp, y.stats.hp, x.hp, x.stats.hp);
-                    poke_rating += rating;
-                    op_sum += f64::from(op);
-                    shield_ratings[k] = rating;
-                }
-                if shield_tests.len() > 1 {
-                    poke_rating = average_shield_rating(shield_ratings[0], shield_ratings[1]);
-                }
-                let op_rating = (op_sum / scenarios).floor() as i32;
-                write!(csv, ",{op_rating},{},{}", pk[o].energy, pk[o].hp).unwrap();
-
-                avg += f64::from(poke_rating);
-                opponent_rating = op_rating;
-                let (mut score, mut alt) = matchup_scores(f64::from(poke_rating));
-                // Factor in meta relevance.
-                if (ctx == Context::TeamCounters || ctx == Context::TeamAlternatives)
-                    && score > SCORE_MID
-                    && self.prioritize_meta
-                {
-                    let is_meta = self.meta_group.contains(&pk[p].species_id);
-                    (score, alt) = meta_weight(score, alt, is_meta);
-                }
-                matchup_score += score;
-                matchup_alt_score += alt;
-                if self.matrix_direction == MatrixDirection::Column {
-                    poke_rating = RATING_DIRECTION - poke_rating;
-                }
-                team_ratings[n].push(op_rating);
-
-                let mut matchup = Matchup {
-                    opponent: o,
-                    rating: poke_rating,
-                    score,
-                    alternative_score: score,
-                    time: b.duration(),
-                    matrix: None,
-                    timeline: timeline.events,
-                };
-                if ctx == Context::Matrix {
-                    reset_pair(&b, pk, p, o)?;
-                    let (ap, ao) = (b.arena(pk, p), b.arena(pk, o));
-                    matchup.matrix = Some(matrix_points(&pk[p], &pk[o], &ap, &ao)?);
-                }
-                reset_pair(&b, pk, p, o)?;
-                c.matchups.push(matchup);
-            }
-
-            c.rating = (avg / team_len).floor() as i32;
-            c.op_rating = opponent_rating;
-            c.score = matchup_score / team_len;
-            c.matchup_alt_score = matchup_alt_score / team_len;
-            c.overall = pk[p].overall;
-            c.species_name = pk[p].species_name.to_string();
-            rankings.push(c);
+        for (index, &p) in list.iter().enumerate() {
+            rankings.push(self.candidate(&mut run, pk, index, p)?);
         }
-        self.csv = csv;
+        self.csv = run.csv;
 
         match self.sticky_context {
             Context::TeamBuilder | Context::TeamCounters => {
@@ -351,15 +227,215 @@ impl<'a> Ranker<'a> {
             _ => {}
         }
         // The team's matchups from best to worst.
-        for r in &mut team_ratings {
+        for r in &mut run.team_ratings {
             r.sort_by(|a, b| b.cmp(a));
         }
         Ok(RankResult {
             rankings,
-            team_ratings,
+            team_ratings: run.team_ratings,
             csv: self.csv.clone(),
         })
     }
+
+    /// The cup of the arena with its level cap: the gamemaster cup of the name (its level cap applies), or the
+    /// custom cup.
+    fn arena_cup<'c>(&self, cup: &'c Cup, level_cap: Option<f64>) -> Result<(&'c Cup, f64), Error>
+    where
+        'a: 'c,
+    {
+        if cup.name == CUSTOM_CUP {
+            return Ok((cup, level_cap.unwrap_or(DEFAULT_LEVEL_CAP)));
+        }
+        let c = self
+            .gm
+            .cup_by_name(&cup.name)
+            .ok_or_else(|| Error::UnknownCup(cup.name.clone()))?;
+        let l = cup_level_cap(c).or(level_cap).unwrap_or(DEFAULT_LEVEL_CAP);
+        Ok((c, l))
+    }
+
+    /// The row of rated Pokemon p: its battles against each team member.
+    fn candidate(
+        &self,
+        run: &mut Run,
+        pk: &mut [Pokemon<'a>],
+        index: usize,
+        p: usize,
+    ) -> Result<Candidate, Error> {
+        if self.targets.is_empty() && self.recommend_move_usage {
+            let arena = run.battle.arena(pk, p);
+            select_recommended_moveset(&mut pk[p], self.rankings, &arena)?;
+        }
+        let text = moveset_string(&pk[p])?;
+        write!(run.csv, "\n{} {text}", pk[p].species_name).unwrap();
+        // The battles can change the form, and with it these values.
+        let (species_id, types) = (pk[p].species_id.clone(), pk[p].types);
+        let moveset = Moveset {
+            fast_move: pk[p].fast_move.ok_or(Error::NoFastMove)?,
+            charged_moves: pk[p].charged_moves,
+        };
+
+        let mut matchups = Vec::with_capacity(run.team.len());
+        let (mut rating, mut score, mut alt_score) = (0.0, 0.0, 0.0);
+        let mut op_rating = 0;
+        for (n, &o) in run.team.iter().enumerate() {
+            self.prepare_matchup(run, pk, p, o)?;
+            let r = self.battle_ratings(run, pk, p, o)?;
+            write!(run.csv, ",{},{},{}", r.opponent, pk[o].energy, pk[o].hp).unwrap();
+            run.team_ratings[n].push(r.opponent);
+            op_rating = r.opponent;
+            rating += f64::from(r.rated);
+
+            let (matchup, alt) = self.matchup(run, pk, p, o, r)?;
+            score += matchup.score;
+            alt_score += alt;
+            matchups.push(matchup);
+        }
+
+        let team_len = run.team.len() as f64;
+        Ok(Candidate {
+            pokemon: p,
+            species_id,
+            species_name: pk[p].species_name.to_string(),
+            types,
+            rating: (rating / team_len).floor() as i32,
+            op_rating,
+            score: score / team_len,
+            matchup_alt_score: alt_score / team_len,
+            overall: pk[p].overall,
+            index,
+            moveset,
+            matchups,
+        })
+    }
+
+    /// Puts rated Pokemon p and team member o in the battle, with their recommended moves and settings.
+    fn prepare_matchup(
+        &self,
+        run: &mut Run,
+        pk: &mut [Pokemon<'a>],
+        p: usize,
+        o: usize,
+    ) -> Result<(), Error> {
+        let b = &mut run.battle;
+        pk[o].index = 1;
+        b.set_new_pokemon(pk, p, 0)?;
+        b.set_new_pokemon(pk, o, 1)?;
+
+        // Force best moves on counters but not on the user's selected Pokemon.
+        let selected = matches!(run.ctx, Context::TeamCounters | Context::Matrix);
+        if !selected && run.team.len() > 1 && self.recommend_move_usage {
+            let arena = b.arena(pk, o);
+            select_recommended_moveset(&mut pk[o], self.rankings, &arena)?;
+        }
+        apply_settings_to_pokemon(&self.overrides[1], &mut pk[p])?;
+        if selected {
+            apply_settings_to_pokemon(&self.overrides[0], &mut pk[o])?;
+        }
+        if self.overrides[1].bait != 1 {
+            pk[p].is_custom = true;
+        }
+        if self.overrides[0].bait != 1 {
+            pk[o].is_custom = true;
+        }
+        if pk[p].stats.hp <= 0 || pk[o].stats.hp <= 0 {
+            let (a, d) = (pk[p].species_id.clone(), pk[o].species_id.clone());
+            return Err(Error::NoMaxHp(a, d));
+        }
+        Ok(())
+    }
+
+    /// Simulates the battles of a matchup, one for each shield test.
+    fn battle_ratings(
+        &self,
+        run: &mut Run,
+        pk: &mut [Pokemon<'a>],
+        p: usize,
+        o: usize,
+    ) -> Result<BattleRatings, Error> {
+        let mut rated = [0; 2];
+        let mut op_sum = 0.0;
+        let mut timeline = Timeline::default();
+        for (k, shields) in run.shields.iter().enumerate() {
+            pk[p].set_shields(shields[1]);
+            pk[o].set_shields(shields[0]);
+            if self.keep_timeline {
+                run.battle.simulate_observed(pk, &mut timeline)?;
+            } else {
+                run.battle.simulate(pk)?;
+            }
+            let (x, y) = (&pk[p], &pk[o]);
+            rated[k] = match_rating(x.hp, x.stats.hp, y.hp, y.stats.hp);
+            op_sum += f64::from(match_rating(y.hp, y.stats.hp, x.hp, x.stats.hp));
+        }
+        Ok(BattleRatings {
+            rated: match self.shield_mode {
+                ShieldMode::Single => rated[0],
+                ShieldMode::Average => average_shield_rating(rated[0], rated[1]),
+            },
+            opponent: (op_sum / run.shields.len() as f64).floor() as i32,
+            timeline,
+        })
+    }
+
+    /// The result of a played matchup and its alternative score. It resets both Pokemon.
+    fn matchup(
+        &self,
+        run: &Run,
+        pk: &mut [Pokemon<'a>],
+        p: usize,
+        o: usize,
+        r: BattleRatings,
+    ) -> Result<(Matchup, f64), Error> {
+        let b = &run.battle;
+        let (mut score, mut alt) = matchup_scores(f64::from(r.rated));
+        // Factor in meta relevance.
+        if matches!(run.ctx, Context::TeamCounters | Context::TeamAlternatives)
+            && score > SCORE_MID
+            && self.prioritize_meta
+        {
+            let is_meta = self.meta_group.contains(&pk[p].species_id);
+            (score, alt) = meta_weight(score, alt, is_meta);
+        }
+        let mut matrix = None;
+        if run.ctx == Context::Matrix {
+            reset_pair(b, pk, p, o)?;
+            let (ap, ao) = (b.arena(pk, p), b.arena(pk, o));
+            matrix = Some(matrix_points(&pk[p], &pk[o], &ap, &ao)?);
+        }
+        reset_pair(b, pk, p, o)?;
+        let matchup = Matchup {
+            opponent: o,
+            rating: match self.matrix_direction {
+                MatrixDirection::Row => r.rated,
+                MatrixDirection::Column => RATING_DIRECTION - r.rated,
+            },
+            score,
+            alternative_score: score,
+            time: b.duration(),
+            matrix,
+            timeline: r.timeline.events,
+        };
+        Ok((matchup, alt))
+    }
+}
+
+/// One `rank` call: its battle and inputs, and the output that each row adds to.
+struct Run<'t> {
+    battle: Battle,
+    team: &'t [usize],
+    ctx: Context,
+    /// The shield counts of each battle: [0] the team member, [1] the rated Pokemon.
+    shields: &'t [[i32; 2]],
+    team_ratings: Vec<Vec<i32>>,
+    csv: String,
+}
+
+/// The ratings of the battles of one matchup, and the timeline of the last one.
+struct BattleRatings {
+    rated: i32,
+    opponent: i32,
+    timeline: Timeline,
 }
 
 /// `p.Reset(false)` then `o.Reset(false)`, each against the other as it is then.

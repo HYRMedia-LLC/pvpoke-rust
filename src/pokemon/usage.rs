@@ -5,7 +5,7 @@ use std::cmp::Ordering;
 use serde::Serialize;
 
 use super::moves::RawUsage;
-use super::{Arena, BuffTarget, Error, Move, MoveId, MoveSlot, Pokemon};
+use super::{Arena, BuffTarget, Error, Move, MoveId, Pokemon};
 use crate::gamemaster::MoveTemplate;
 
 /// One move with its usage: a rounded percentage times the weight modifier. `None` when the formula has no
@@ -167,257 +167,264 @@ fn cycle_dpt(fast_gain: i32, fast_cooldown: i32, fast_damage: f64, charged: &Mov
     cycle_damage / cycle_time
 }
 
-impl<'gm> Pokemon<'gm> {
-    /// `CalculateCycleDPT` of a fast move and a charged move.
-    pub fn calculate_cycle_dpt(&self, fast: MoveId, charged: MoveId) -> f64 {
-        let f = self.mv(fast);
-        cycle_dpt(
-            f.energy_gain(),
-            f.cooldown(),
-            f64::from(f.damage),
-            self.mv(charged),
-        )
+/// `CalculateCycleDPT` of a fast move and a charged move.
+pub fn calculate_cycle_dpt(p: &Pokemon, fast: MoveId, charged: MoveId) -> f64 {
+    let f = p.mv(fast);
+    cycle_dpt(
+        f.energy_gain(),
+        f.cooldown(),
+        f64::from(f.damage),
+        p.mv(charged),
+    )
+}
+
+/// `GenerateMoveUsage`: the move usage of the Pokemon against the arena's opponent (`reset_moves` runs
+/// first), each value multiplied by `weight_modifier`.
+///
+/// Charged moves are ranked by damage^2 / energy^4, scaled by their stat changes; a move this close in DPE
+/// to a cheaper move of the same type gets half. Fast moves are ranked by the cycle damage per turn they
+/// give with the top charged move, above a YAWN baseline, scaled by their speed and energy gain.
+pub fn generate_move_usage<'gm>(
+    p: &mut Pokemon<'gm>,
+    weight_modifier: f64,
+    arena: &Arena,
+) -> Result<MoveUsage<'gm>, Error> {
+    let mut u = MoveUsage::default();
+    generate_move_usage_into(p, weight_modifier, arena, &mut u)?;
+    Ok(u)
+}
+
+/// `generate_move_usage` into `dst`, whose lists are emptied and reused.
+pub fn generate_move_usage_into<'gm>(
+    p: &mut Pokemon<'gm>,
+    weight_modifier: f64,
+    arena: &Arena,
+    dst: &mut MoveUsage<'gm>,
+) -> Result<(), Error> {
+    dst.fast.clear();
+    dst.charged.clear();
+    dst.extra.clear();
+    with_pools(p, arena, |p, fast, charged| {
+        usage_of(p, fast, charged, weight_modifier, dst)
+    })
+}
+
+/// The move usage in the order of `fast_move_pool`, `charged_move_pool` and `extra_charged_move_pool`, without the
+/// sorted `MoveUse` lists. The move ids of the pools must be unique (`has_unique_pool_ids`).
+pub(crate) fn generate_aligned_usage(
+    p: &mut Pokemon,
+    weight_modifier: f64,
+    arena: &Arena,
+    out: &mut Vec<AlignedUse>,
+) -> Result<(), Error> {
+    let (charged_total, fast_total) = with_pools(p, arena, compute_raw_usage)?;
+    out.clear();
+    let mut push = |pool: &[MoveId], total: Option<Total>| {
+        out.extend(pool.iter().map(|&m| match share(total, p.mv(m).usage) {
+            Some(v) => AlignedUse::Uses(v * weight_modifier),
+            None => AlignedUse::NoValue,
+        }));
+    };
+    push(&p.fast_move_pool, fast_total);
+    push(&p.charged_move_pool, charged_total);
+    push(&p.extra_charged_move_pool, charged_total);
+    Ok(())
+}
+
+/// Whether the move ids are distinct in the fast pool, and in the charged and extra charged pools together.
+pub(crate) fn has_unique_pool_ids(p: &Pokemon) -> bool {
+    let distinct = |a: &[MoveId], b: &[MoveId]| {
+        let id = |k: usize| p.mv(*a.get(k).unwrap_or_else(|| &b[k - a.len()])).id();
+        let n = a.len() + b.len();
+        (0..n).all(|i| (i + 1..n).all(|j| id(i) != id(j)))
+    };
+    distinct(&p.fast_move_pool, &[]) && distinct(&p.charged_move_pool, &p.extra_charged_move_pool)
+}
+
+/// Calls f with the fast moves and with the charged and extra charged moves of p, after `reset_moves`. The two lists
+/// are the work lists of p, which keep their memory.
+fn with_pools<'gm, T>(
+    p: &mut Pokemon<'gm>,
+    arena: &Arena,
+    f: impl FnOnce(&mut Pokemon<'gm>, &mut [MoveId], &mut [MoveId]) -> T,
+) -> T {
+    p.reset_moves(arena);
+    let mut fast = std::mem::take(&mut p.scratch_fast);
+    let mut charged = std::mem::take(&mut p.scratch_charged);
+    fast.clear();
+    fast.extend_from_slice(&p.fast_move_pool);
+    charged.clear();
+    charged.extend_from_slice(&p.charged_move_pool);
+    charged.extend_from_slice(&p.extra_charged_move_pool);
+    let r = f(p, &mut fast, &mut charged);
+    p.scratch_fast = fast;
+    p.scratch_charged = charged;
+    r
+}
+
+/// Computes `m.usage` for all charged/extra and fast moves in place, returning `(charged_total, fast_total)`.
+fn compute_raw_usage(
+    p: &mut Pokemon,
+    fast_moves: &mut [MoveId],
+    charged_moves: &mut [MoveId],
+) -> Result<(Option<Total>, Option<Total>), Error> {
+    if charged_moves.is_empty() {
+        return Err(Error::NoChargedMoves);
     }
 
-    /// `GenerateMoveUsage`: the move usage of the Pokemon against the arena's opponent (`reset_moves` runs
-    /// first), each value multiplied by `weight_modifier`.
-    ///
-    /// Charged moves are ranked by damage^2 / energy^4, scaled by their stat changes; a move this close in DPE
-    /// to a cheaper move of the same type gets half. Fast moves are ranked by the cycle damage per turn they
-    /// give with the top charged move, above a YAWN baseline, scaled by their speed and energy gain.
-    pub fn generate_move_usage(
-        &mut self,
-        weight_modifier: f64,
-        arena: &Arena,
-    ) -> Result<MoveUsage<'gm>, Error> {
-        let mut u = MoveUsage::default();
-        self.generate_move_usage_into(weight_modifier, arena, &mut u)?;
-        Ok(u)
-    }
+    // Sort the charged moves by DPE. The selected moves have the plain damage/energy DPE of reset_moves,
+    // the others the buff-adjusted DPE of initialize_move.
+    insertion_sort(charged_moves, |&a, &b| {
+        compare(p.mv(b).dpe, p.mv(a).dpe) == Ordering::Less
+    });
+    let highest_dpe = p.mv(charged_moves[0]).dpe;
 
-    /// `generate_move_usage` into `dst`, whose lists are emptied and reused.
-    pub fn generate_move_usage_into(
-        &mut self,
-        weight_modifier: f64,
-        arena: &Arena,
-        dst: &mut MoveUsage<'gm>,
-    ) -> Result<(), Error> {
-        dst.fast.clear();
-        dst.charged.clear();
-        dst.extra.clear();
-        self.reset_moves(arena);
+    for &id in charged_moves.iter() {
+        let m = p.mv_mut(id);
+        let mut stat_change_factor = 1.0;
 
-        let mut fast = std::mem::take(&mut self.scratch_fast);
-        let mut charged = std::mem::take(&mut self.scratch_charged);
-        fast.clear();
-        fast.extend_from_slice(&self.fast_move_pool);
-        charged.clear();
-        charged.extend_from_slice(&self.charged_move_pool);
-        charged.extend_from_slice(&self.extra_charged_move_pool);
-        let r = self.usage_of(&mut fast, &mut charged, weight_modifier, dst);
-        self.scratch_fast = fast;
-        self.scratch_charged = charged;
-        r
-    }
-
-    /// Computes `m.usage` for all charged/extra and fast moves in place, returning `(charged_total, fast_total)`.
-    fn compute_raw_usage(
-        &mut self,
-        fast_moves: &mut [MoveId],
-        charged_moves: &mut [MoveId],
-    ) -> Result<(Option<Total>, Option<Total>), Error> {
-        if charged_moves.is_empty() {
-            return Err(Error::NoChargedMoves);
-        }
-
-        // Sort the charged moves by DPE. The selected moves have the plain damage/energy DPE of reset_moves,
-        // the others the buff-adjusted DPE of initialize_move.
-        insertion_sort(charged_moves, |&a, &b| {
-            compare(self.mv(b).dpe, self.mv(a).dpe) == Ordering::Less
-        });
-        let highest_dpe = self.mv(charged_moves[0]).dpe;
-
-        for &id in charged_moves.iter() {
-            let m = self.mv_mut(id);
-            let mut stat_change_factor = 1.0;
-
-            // The magnitude of the stat changes, with the stages and the buff chance.
-            if m.has_buffs() {
-                for (n, &b) in m.buffs.iter().enumerate() {
-                    // Self defense drops do not count for the move usage.
-                    if m.self_debuffing && n == 1 {
-                        continue;
-                    }
-                    let b = f64::from(b);
-                    let up = (BUFF_DIVISOR + b) / BUFF_DIVISOR;
-                    let down = BUFF_DIVISOR / (BUFF_DIVISOR - b);
-                    stat_change_factor = match m.buff_target {
-                        Some(BuffTarget::User) if b > 0.0 => stat_change_factor * up,
-                        Some(BuffTarget::Opponent) if b > 0.0 => stat_change_factor * (1.0 / up),
-                        Some(BuffTarget::User) if b < 0.0 => stat_change_factor * down,
-                        Some(BuffTarget::Opponent) if b < 0.0 => stat_change_factor * (1.0 / down),
-                        _ => stat_change_factor,
-                    };
-                }
-                let Some(chance) = m.buff_apply_chance else {
-                    m.usage = RawUsage::None; // stat changes without a chance: no value
+        // The magnitude of the stat changes, with the stages and the buff chance.
+        if m.has_buffs() {
+            for (n, &b) in m.buffs.iter().enumerate() {
+                // Self defense drops do not count for the move usage.
+                if m.self_debuffing && n == 1 {
                     continue;
-                };
-                stat_change_factor = 1.0 + (stat_change_factor - 1.0) * chance;
-            }
-
-            // The usage from raw damage, efficiency and speed. A move without energy has no ratio: with damage
-            // it outweighs every other move, without damage it has no value.
-            if m.energy() == 0 {
-                m.usage = if m.damage > 0 {
-                    RawUsage::Free
-                } else {
-                    RawUsage::None
-                };
-                continue;
-            }
-            let damage = f64::from(m.damage);
-            m.usage = RawUsage::Value(
-                (damage * damage / m.energy_pow4) * (stat_change_factor * stat_change_factor),
-            );
-        }
-
-        insertion_sort(charged_moves, |&a, &b| {
-            raw_before(self.mv(a).usage, self.mv(b).usage)
-        });
-
-        // A move that has a strictly better preference gets a sharply lower usage.
-        for i in 1..charged_moves.len() {
-            for n in 0..i {
-                let (mi, mn) = (self.mv(charged_moves[i]), self.mv(charged_moves[n]));
-                if mi.move_type() == mn.move_type()
-                    && mi.energy() >= mn.energy()
-                    && mn.dpe > 0.0
-                    && mi.dpe / mn.dpe < HALVE_DPE_RATIO
-                {
-                    let m = self.mv_mut(charged_moves[i]);
-                    if let RawUsage::Value(v) = m.usage {
-                        m.usage = RawUsage::Value(v * HALVE_FACTOR);
-                    }
-                    break;
                 }
-            }
-        }
-
-        let charged_total = total_of(charged_moves, self);
-
-        // The cycle damage of each fast move; YAWN is the baseline (only its damage counts).
-        let yawn = self.yawn.ok_or(Error::NoYawn)?;
-
-        // The cycle of a fast move needs a cost for the top charged move (Gulp Missile has none); without one
-        // the fast move usage has no value.
-        let top = self.mv(charged_moves[0]);
-        let cycles = top.energy() > 0;
-        let baseline = if cycles {
-            cycle_dpt(yawn.energy_gain, yawn.cooldown, YAWN_BASELINE_DAMAGE, top)
-        } else {
-            0.0
-        };
-        let exponent = max_of(highest_dpe - 1.0, MIN_EXPONENT);
-        let top = charged_moves[0];
-
-        if fast_moves.len() == 1 {
-            let id = fast_moves[0];
-            let m = self.mv(id);
-            let usage = if !cycles || m.energy_gain() == 0 {
-                RawUsage::None
-            } else if exponent.is_finite() && m.damage > 0 && m.cooldown() > 0 {
-                // Single fast move with positive finite usage always has share 100%; skip libm::pow.
-                RawUsage::Value(1.0)
-            } else {
-                let uses = max_of(self.calculate_cycle_dpt(id, top) - baseline, MIN_FAST_USES);
-                RawUsage::Value(uses * fast_usage_power(m, exponent))
-            };
-            self.mv_mut(id).usage = usage;
-        } else {
-            for &id in fast_moves.iter() {
-                let usage = if !cycles || self.mv(id).energy_gain() == 0 {
-                    // A fast move without energy gain never completes a cycle.
-                    RawUsage::None
-                } else {
-                    let uses = max_of(self.calculate_cycle_dpt(id, top) - baseline, MIN_FAST_USES);
-                    // Emphasize fast charging moves with access to powerful charged moves.
-                    RawUsage::Value(uses * fast_usage_power(self.mv(id), exponent))
+                let b = f64::from(b);
+                let up = (BUFF_DIVISOR + b) / BUFF_DIVISOR;
+                let down = BUFF_DIVISOR / (BUFF_DIVISOR - b);
+                stat_change_factor = match m.buff_target {
+                    Some(BuffTarget::User) if b > 0.0 => stat_change_factor * up,
+                    Some(BuffTarget::Opponent) if b > 0.0 => stat_change_factor * (1.0 / up),
+                    Some(BuffTarget::User) if b < 0.0 => stat_change_factor * down,
+                    Some(BuffTarget::Opponent) if b < 0.0 => stat_change_factor * (1.0 / down),
+                    _ => stat_change_factor,
                 };
-                self.mv_mut(id).usage = usage;
             }
-        }
-
-        let fast_total = total_of(fast_moves, self);
-        Ok((charged_total, fast_total))
-    }
-
-    fn usage_of(
-        &mut self,
-        fast_moves: &mut [MoveId],
-        charged_moves: &mut [MoveId],
-        weight_modifier: f64,
-        dst: &mut MoveUsage<'gm>,
-    ) -> Result<(), Error> {
-        let (charged_total, fast_total) = self.compute_raw_usage(fast_moves, charged_moves)?;
-        for &id in charged_moves.iter() {
-            let m = self.mv(id);
-            let uses = share(charged_total, m.usage).map(|v| v * weight_modifier);
-            let entry = MoveUse {
-                move_id: m.id(),
-                uses,
+            let Some(chance) = m.buff_apply_chance else {
+                m.usage = RawUsage::None; // stat changes without a chance: no value
+                continue;
             };
-            if self.charged_move_pool.contains(&id)
-                || self.find_in(&self.charged_move_pool, m.id()).is_some()
-            {
-                dst.charged.push(entry);
-            } else if self
-                .find_in(&self.extra_charged_move_pool, m.id())
-                .is_some()
-            {
-                dst.extra.push(entry);
-            }
+            stat_change_factor = 1.0 + (stat_change_factor - 1.0) * chance;
         }
-        sort_move_uses(&mut dst.charged);
-        sort_move_uses(&mut dst.extra);
 
-        for &id in fast_moves.iter() {
-            let m = self.mv(id);
-            dst.fast.push(MoveUse {
-                move_id: m.id(),
-                uses: share(fast_total, m.usage).map(|v| v * weight_modifier),
-            });
+        // The usage from raw damage, efficiency and speed. A move without energy has no ratio: with damage
+        // it outweighs every other move, without damage it has no value.
+        if m.energy() == 0 {
+            m.usage = if m.damage > 0 {
+                RawUsage::Free
+            } else {
+                RawUsage::None
+            };
+            continue;
         }
-        sort_move_uses(&mut dst.fast);
-        Ok(())
+        let damage = f64::from(m.damage);
+        m.usage = RawUsage::Value(
+            (damage * damage / m.energy_pow4) * (stat_change_factor * stat_change_factor),
+        );
     }
 
-    /// `AutoSelectMoves`: the fast move and the `count` charged moves (1 or 2) with the highest move usage.
-    /// With count 1, or with one charged move, the second slot keeps its move. Smeargle always gets one
-    /// charged move. It does not run `reset_moves` at the end.
-    pub fn auto_select_moves(&mut self, count: usize, arena: &Arena) -> Result<(), Error> {
-        let usage = self.generate_move_usage(1.0, arena)?;
-        let (Some(fast), Some(charged)) = (usage.fast.first(), usage.charged.first()) else {
-            return Err(Error::NoUsage);
+    insertion_sort(charged_moves, |&a, &b| {
+        raw_before(p.mv(a).usage, p.mv(b).usage)
+    });
+
+    // A move that has a strictly better preference gets a sharply lower usage.
+    for i in 1..charged_moves.len() {
+        for n in 0..i {
+            let (mi, mn) = (p.mv(charged_moves[i]), p.mv(charged_moves[n]));
+            if mi.move_type() == mn.move_type()
+                && mi.energy() >= mn.energy()
+                && mn.dpe > 0.0
+                && mi.dpe / mn.dpe < HALVE_DPE_RATIO
+            {
+                let m = p.mv_mut(charged_moves[i]);
+                if let RawUsage::Value(v) = m.usage {
+                    m.usage = RawUsage::Value(v * HALVE_FACTOR);
+                }
+                break;
+            }
+        }
+    }
+
+    let charged_total = total_of(charged_moves, p);
+
+    // The cycle damage of each fast move; YAWN is the baseline (only its damage counts).
+    let yawn = p.yawn.ok_or(Error::NoYawn)?;
+
+    // The cycle of a fast move needs a cost for the top charged move (Gulp Missile has none); without one
+    // the fast move usage has no value.
+    let top = p.mv(charged_moves[0]);
+    let cycles = top.energy() > 0;
+    let baseline = if cycles {
+        cycle_dpt(yawn.energy_gain, yawn.cooldown, YAWN_BASELINE_DAMAGE, top)
+    } else {
+        0.0
+    };
+    let exponent = max_of(highest_dpe - 1.0, MIN_EXPONENT);
+    let top = charged_moves[0];
+
+    if fast_moves.len() == 1 {
+        let id = fast_moves[0];
+        let m = p.mv(id);
+        let usage = if !cycles || m.energy_gain() == 0 {
+            RawUsage::None
+        } else if exponent.is_finite() && m.damage > 0 && m.cooldown() > 0 {
+            // Single fast move with positive finite usage always has share 100%; skip libm::pow.
+            RawUsage::Value(1.0)
+        } else {
+            let uses = max_of(calculate_cycle_dpt(p, id, top) - baseline, MIN_FAST_USES);
+            RawUsage::Value(uses * fast_usage_power(m, exponent))
         };
-        self.select_move(MoveSlot::Fast, fast.move_id, 0, false, arena)?;
-        self.select_move(MoveSlot::Charged, charged.move_id, 0, false, arena)?;
-
-        let smeargle = self.species_id == "smeargle";
-        if usage.charged.len() > 1 && count > 1 && !smeargle {
-            self.select_move(MoveSlot::Charged, usage.charged[1].move_id, 1, false, arena)?;
-            if usage.has_extra() && self.has_third_charged_move() {
-                self.select_move(
-                    MoveSlot::ExtraCharged,
-                    usage.extra[0].move_id,
-                    2,
-                    false,
-                    arena,
-                )?;
-            }
-        } else if smeargle {
-            self.select_move(MoveSlot::Charged, "none", 1, false, arena)?;
+        p.mv_mut(id).usage = usage;
+    } else {
+        for &id in fast_moves.iter() {
+            let usage = if !cycles || p.mv(id).energy_gain() == 0 {
+                // A fast move without energy gain never completes a cycle.
+                RawUsage::None
+            } else {
+                let uses = max_of(calculate_cycle_dpt(p, id, top) - baseline, MIN_FAST_USES);
+                // Emphasize fast charging moves with access to powerful charged moves.
+                RawUsage::Value(uses * fast_usage_power(p.mv(id), exponent))
+            };
+            p.mv_mut(id).usage = usage;
         }
-        Ok(())
     }
+
+    let fast_total = total_of(fast_moves, p);
+    Ok((charged_total, fast_total))
+}
+
+fn usage_of<'gm>(
+    p: &mut Pokemon<'gm>,
+    fast_moves: &mut [MoveId],
+    charged_moves: &mut [MoveId],
+    weight_modifier: f64,
+    dst: &mut MoveUsage<'gm>,
+) -> Result<(), Error> {
+    let (charged_total, fast_total) = compute_raw_usage(p, fast_moves, charged_moves)?;
+    for &id in charged_moves.iter() {
+        let m = p.mv(id);
+        let uses = share(charged_total, m.usage).map(|v| v * weight_modifier);
+        let entry = MoveUse {
+            move_id: m.id(),
+            uses,
+        };
+        if p.charged_move_pool.contains(&id) || p.find_in(&p.charged_move_pool, m.id()).is_some() {
+            dst.charged.push(entry);
+        } else if p.find_in(&p.extra_charged_move_pool, m.id()).is_some() {
+            dst.extra.push(entry);
+        }
+    }
+    sort_move_uses(&mut dst.charged);
+    sort_move_uses(&mut dst.extra);
+
+    for &id in fast_moves.iter() {
+        let m = p.mv(id);
+        dst.fast.push(MoveUse {
+            move_id: m.id(),
+            uses: share(fast_total, m.usage).map(|v| v * weight_modifier),
+        });
+    }
+    sort_move_uses(&mut dst.fast);
+    Ok(())
 }

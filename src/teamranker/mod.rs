@@ -5,12 +5,15 @@ mod matrix;
 mod rank;
 mod traits;
 
+#[cfg(test)]
+mod tests;
+
 use std::cmp::Ordering;
 use std::fmt;
 
 pub use matrix::{MatrixPoints, damage_by_stats};
 pub use rank::{
-    Candidate, Context, Matchup, MatrixDirection, Moveset, RankResult, Ranker, ShieldMode,
+    Candidate, Context, League, Matchup, MatrixDirection, Moveset, RankResult, Ranker, ShieldMode,
 };
 pub use traits::{Similarity, Traits, generate_traits, moveset_string};
 
@@ -97,7 +100,8 @@ const TURN_MS: i64 = 500;
 const START_ENERGY_CAP: i64 = 100;
 /// The cup name of a custom cup.
 const CUSTOM_CUP: &str = "custom";
-const DEFAULT_LEVEL_CAP: f64 = 50.0;
+/// The level cap of a cup without one.
+pub const DEFAULT_LEVEL_CAP: f64 = 50.0;
 
 /// `AverageShieldRating`: the 0-0 and 1-1 shield ratings of the "average" shield mode combined as the 1:3
 /// weighted geometric mean round((r0 * r1^3)^(1/4)).

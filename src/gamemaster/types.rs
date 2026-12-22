@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use super::decode::{flag, move_id_list};
 use crate::damage::Type;
@@ -146,6 +147,11 @@ impl PokemonData {
         self.tags.iter().any(|t| t == tag)
     }
 
+    /// Whether the species has a third charged move slot (a Mega Evolution).
+    pub fn has_third_charged_move(&self) -> bool {
+        self.has_tag("mega")
+    }
+
     /// 0 without a family, 1 for a species that evolves and has no parent, 2 for one that evolves and has a
     /// parent, 3 for a final form with a parent.
     pub fn evolution_stage(&self) -> i32 {
@@ -269,6 +275,12 @@ pub struct Cup {
     pub filter_targets: bool,
     #[serde(deserialize_with = "flag")]
     pub include_low_stat_product: bool,
+    /// The team rules of the cup as JSON. The rankings do not read them.
+    pub team_rules: Option<Value>,
+    pub tier_rules: Option<Value>,
+    pub restricted_pokemon: Option<Value>,
+    pub restricted_picks: Option<Value>,
+    pub slots: Option<Value>,
 }
 
 /// One gamemaster format: a cup at a CP and its meta group.

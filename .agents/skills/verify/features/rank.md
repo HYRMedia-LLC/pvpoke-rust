@@ -12,7 +12,8 @@ Compare the two Pokémon with no shields or initial energy.
 
 Run `cargo run --locked --example battle`. The example calls `ranker::run` with the two species and the `closers` scenario.
 `Config::species` builds the roster and selects moves only for those IDs.
-Large cups use extra workers once the row-by-target cell count reaches 4096.
+By default, large cups use extra workers once the row-by-target cell count reaches 4096.
+`RunOptions::workers` can set the count. The ranking does not change with the worker count.
 Time a cup with `cargo run --locked --release --example benchmark`.
 
 ## Driving it with scripts/verify.sh
@@ -28,4 +29,4 @@ Preconditions: The battle finishes and the game master contains `YAWN` for move 
 
 The ratings apply only to this pair. Use an empty ranking in force mode to play battles.
 Automatic mode skips battles.
-Form-changing and move-changing battles stay in order. Independent battles can run in parallel.
+Worker threads can play battles in any order. The ranking still matches a run on one thread.

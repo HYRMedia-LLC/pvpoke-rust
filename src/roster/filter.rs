@@ -1,7 +1,7 @@
 //! The cup filters.
 
 use crate::gamemaster::{Filter, FilterType, PokemonData};
-use crate::pokemon::Pokemon;
+use crate::pokemon::{Pokemon, knows_move, knows_move_type};
 
 /// Whether a filter of the lists is a move or move type filter with values: these read the move pools of the
 /// built Pokemon (a filter with no values reads nothing and matches nothing).
@@ -91,13 +91,13 @@ pub(super) fn passes_filters(
                     }
                 }
                 FilterType::Move => {
-                    matched += f.values.iter().filter(|v| pokemon().knows_move(v)).count()
+                    matched += f.values.iter().filter(|v| knows_move(pokemon(), v)).count()
                 }
                 FilterType::MoveType => {
                     matched += f
                         .values
                         .iter()
-                        .filter(|v| pokemon().knows_move_type(v))
+                        .filter(|v| knows_move_type(pokemon(), v))
                         .count()
                 }
                 FilterType::Other => {}

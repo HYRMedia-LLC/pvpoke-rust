@@ -19,12 +19,13 @@ concurrency:
 
 jobs:
   sync:
+    name: Fetch and verify
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
-      pull-requests: read
+      pull-requests: read # find an earlier pull request for the same commit
     outputs:
       sha: ${{ steps.update.outputs.sha }}
       checks: ${{ steps.checks.outcome }}
@@ -50,14 +51,15 @@ jobs:
 
   # Fetch the same Git object on a fresh runner. Only the final step has the write token.
   publish:
+    name: Open a pull request
     needs: sync
     if: needs.sync.outputs.sha != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write
-      pull-requests: write
-      actions: write
+      contents: write # push the update branch
+      pull-requests: write # open the pull request
+      actions: write # start the Rust workflow on the branch
     env:
       SHA: ${{ needs.sync.outputs.sha }}
       CHECKS: ${{ needs.sync.outputs.checks }}

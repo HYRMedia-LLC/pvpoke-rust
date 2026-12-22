@@ -1,9 +1,9 @@
-use pvpoke_rust::gamemaster::GameMaster;
+use pvpoke_rust::gamemaster::{GameMaster, Rules};
 use pvpoke_rust::ranker::{Config, MoveSelectMode, pokemon_list};
 
 #[test]
 fn euic_duplicate_is_limited_to_its_cup() {
-    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json")).unwrap();
+    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"), Rules::PvPoke).unwrap();
     let roster = |name| {
         let mut config = Config::new(1500, gm.cup_by_name(name).unwrap().clone());
         config.move_select_mode = MoveSelectMode::Auto;
@@ -15,12 +15,43 @@ fn euic_duplicate_is_limited_to_its_cup() {
     assert!(roster("euic2027").iter().any(|id| id == "swalotm"));
 }
 
+/// With the PvPRank rules, Blade Form keeps the level of Shield Form, and its attack is the one of level 25.5. PvPoke
+/// gives it another level.
+#[test]
+fn pvprank_rules_change_the_duplicate_and_the_blade_form() {
+    use pvpoke_rust::pokemon::{Arena, Pokemon, cpm_by_level};
+
+    let bytes = include_bytes!("../data/gamemaster.json");
+    let gm = [Rules::PvPoke, Rules::PvPRank].map(|r| GameMaster::parse(bytes, r).unwrap());
+    let levels = gm.each_ref().map(|gm| {
+        let arena = Arena::new(2500, 50.0);
+        let mut shield = Pokemon::new(gm, "aegislash_shield", 0, &arena).unwrap();
+        shield.initialize_at_cp(&arena).unwrap();
+        let blade = shield.form_stats("aegislash_blade", &arena).unwrap();
+        let base = gm.pokemon_by_id("aegislash_blade").unwrap().base_stats.atk;
+        let cpm = blade.atk / (base + f64::from(shield.ivs.atk));
+        let attack_level = [25.5, 38.0]
+            .into_iter()
+            .find(|level| (cpm_by_level(*level).unwrap() - cpm).abs() < 1e-12);
+        (shield.level, blade.level, attack_level)
+    });
+    assert_eq!(levels, [(50.0, 38.0, Some(38.0)), (50.0, 50.0, Some(25.5))]);
+
+    let lists = gm.each_ref().map(|gm| {
+        let mut config = Config::new(2500, gm.cup_by_name("all").unwrap().clone());
+        config.move_select_mode = MoveSelectMode::Auto;
+        pokemon_list(gm, &config).unwrap()
+    });
+    let listed = lists.map(|list| list.iter().any(|id| id == "swalotm"));
+    assert_eq!(listed, [false, true]);
+}
+
 #[test]
 fn species_selection_precedes_move_selection_and_keeps_cup_order() {
     use pvpoke_rust::gamemaster::rankings;
     use pvpoke_rust::ranker::{Error, RunOptions, run};
 
-    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json")).unwrap();
+    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"), Rules::PvPoke).unwrap();
     let mut cfg = Config::new(1500, gm.cup_by_name("all").unwrap().clone());
     // An invalid ranking outside the requested list must not select moves.
     cfg.ranking_data = Some(rankings(br#"[{"speciesId":"blastoise"}]"#).unwrap());
@@ -33,7 +64,15 @@ fn species_selection_precedes_move_selection_and_keeps_cup_order() {
 
     cfg.cup.filter_targets = true;
     cfg.all_overall = Some(rankings(br#"[{"speciesId":"charizard","score":60}]"#).unwrap());
-    let result = run(&gm, &cfg, RunOptions { matrix: true }).unwrap();
+    let result = run(
+        &gm,
+        &cfg,
+        RunOptions {
+            matrix: true,
+            ..RunOptions::default()
+        },
+    )
+    .unwrap();
     let matrix = result.scenarios[0].matrix.as_ref().unwrap();
     assert_eq!(matrix.rows, ["charizard", "venusaur"]);
     assert_eq!(matrix.cols, ["venusaur"]);

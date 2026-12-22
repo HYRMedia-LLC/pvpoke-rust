@@ -1,5 +1,8 @@
 //! Tests of the scoring rules and overall formula.
 
+mod lists;
+mod overall;
+
 use super::encode;
 use super::output::{MovesOut, Moveset, RankEntry};
 use super::overall::overall_score;
@@ -33,7 +36,6 @@ fn matches(ratings: &[(f64, f64)]) -> Vec<Match> {
 #[test]
 fn unbounded_row_score() {
     let board = Board {
-        workers: 1,
         rows: 3,
         targets: &[0, 1],
         weights: &[1.0, 1.0],
@@ -95,7 +97,6 @@ fn unbounded_row_score() {
 #[test]
 fn cutoff_reads_the_row_at_the_target_index() {
     let board = Board {
-        workers: 1,
         rows: 3,
         targets: &[1, 2],
         weights: &[1.0, 1.0],
@@ -134,7 +135,6 @@ fn scoring_passes_by_cup() {
         assert_eq!(iterations(cup), want, "cup {cup}");
     }
     let board = Board {
-        workers: 1,
         rows: 2,
         targets: &[0, 1],
         weights: &[1.0, 1.0],
@@ -148,7 +148,7 @@ fn scoring_passes_by_cup() {
                 totals: vec![],
             })
             .collect();
-        score_passes(&board, &mut rows, n, false).unwrap();
+        score_passes(&board, &mut rows, n, false, 1).unwrap();
         let mut want = 800.0;
         for _ in 0..n {
             want = 700.0 + libm::pow(want - 700.0, 0.5);
@@ -172,10 +172,15 @@ fn overall_score_examples() {
 
 #[test]
 fn parallel_rows_match_the_serial_battles_and_scores() {
-    use super::{Config, MoveSelectMode, RunOptions, Setup, lists, serial};
-    use crate::gamemaster::{GameMaster, rankings};
+    use super::{Config, MoveSelectMode, RunOptions, run};
+    use crate::gamemaster::{GameMaster, Rules, rankings};
+    use std::num::NonZeroUsize;
 
-    let gm = GameMaster::parse(include_bytes!("../../data/gamemaster.json")).unwrap();
+    let gm = GameMaster::parse(
+        include_bytes!("../../../data/gamemaster.json"),
+        Rules::PvPoke,
+    )
+    .unwrap();
     let mut cfg = Config::new(1500, gm.cup_by_name("all").unwrap().clone());
     cfg.species = Some(
         [
@@ -209,10 +214,17 @@ fn parallel_rows_match_the_serial_battles_and_scores() {
     cfg.ranking_data = Some(rankings(registeel).unwrap());
 
     let compare = |cfg: &Config| {
-        let setup = Setup::new(&gm, cfg).unwrap();
         let run = |workers| {
-            let lists = lists::build(&gm, &setup, cfg).unwrap();
-            serial::rank(&setup, lists, RunOptions { matrix: true }, workers).unwrap()
+            let workers = NonZeroUsize::new(workers);
+            run(
+                &gm,
+                cfg,
+                RunOptions {
+                    matrix: true,
+                    workers,
+                },
+            )
+            .unwrap()
         };
         let expected = run(1);
         let actual = run(3);
@@ -237,10 +249,15 @@ fn parallel_rows_match_the_serial_battles_and_scores() {
 /// take the parallel branch. The public result must match a serial ranking of the same list.
 #[test]
 fn public_run_matches_serial_across_the_parallel_threshold() {
-    use super::{Config, RunOptions, Setup, lists, parallel, pokemon_list, run, serial};
-    use crate::gamemaster::GameMaster;
+    use super::{Config, RunOptions, Setup, lists, pokemon_list, run, workers};
+    use crate::gamemaster::{GameMaster, Rules};
+    use std::num::NonZeroUsize;
 
-    let gm = GameMaster::parse(include_bytes!("../../data/gamemaster.json")).unwrap();
+    let gm = GameMaster::parse(
+        include_bytes!("../../../data/gamemaster.json"),
+        Rules::PvPoke,
+    )
+    .unwrap();
     let mut cfg = Config::new(1500, gm.cup_by_name("all").unwrap().clone());
     cfg.ranking_data = Some(Vec::new());
     cfg.scenarios = Some(vec![
@@ -258,13 +275,29 @@ fn public_run_matches_serial_across_the_parallel_threshold() {
     let built = lists::build(&gm, &setup, &cfg).unwrap();
     let (rows, targets) = (built.list.len(), built.targets.len());
     assert_eq!((rows, targets), (64, 64));
-    let workers = parallel::workers(rows, targets);
+    let worker_count = workers::default_workers(rows, targets);
     if std::thread::available_parallelism().map_or(1, usize::from) > 1 {
-        assert!(workers > 1, "workers {workers}");
+        assert!(worker_count > 1, "workers {worker_count}");
     }
 
-    let expected = serial::rank(&setup, built, RunOptions { matrix: true }, 1).unwrap();
-    let actual = run(&gm, &cfg, RunOptions { matrix: true }).unwrap();
+    let expected = run(
+        &gm,
+        &cfg,
+        RunOptions {
+            matrix: true,
+            workers: NonZeroUsize::new(1),
+        },
+    )
+    .unwrap();
+    let actual = run(
+        &gm,
+        &cfg,
+        RunOptions {
+            matrix: true,
+            workers: None,
+        },
+    )
+    .unwrap();
     assert_eq!(actual.real_cells, expected.real_cells);
     assert_eq!(actual.scenarios.len(), expected.scenarios.len());
     for (a, b) in actual.scenarios.iter().zip(&expected.scenarios) {

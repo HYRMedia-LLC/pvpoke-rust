@@ -1,8 +1,12 @@
 //! PvPoke Training AI decisions and scenario battles.
 
 mod ai;
+mod aibattle;
 mod decide;
 mod scenario;
+
+#[cfg(test)]
+mod tests;
 
 use std::fmt;
 
@@ -10,7 +14,11 @@ use serde::Deserialize;
 
 use crate::{battle, pokemon};
 pub use ai::{Ai, calculate_potential_damage};
-pub use decide::{SwitchPower, protect_switch_options, switch_weight};
+pub use aibattle::{
+    AiBattle, AiBattleResult, AiBattleRun, AiObserver, Call, DEFAULT_MAX_TIME, NoAiObserver,
+    run_ai_battle, run_ai_battle_observed,
+};
+pub use decide::{MoveGuess, SwitchPower, protect_switch_options, switch_weight};
 pub use scenario::{Scenario, ScenarioKind, Scenarios};
 
 /// An error of the Training AI.
@@ -31,6 +39,11 @@ pub enum Error {
     NoOptions,
     /// A Pokemon of a scenario has more than 2 shields.
     Shields,
+    /// The AI battle is not valid (an empty team, a Pokemon of the other side, a bad priority, a battle that is
+    /// not new).
+    BadAiBattle(String),
+    /// The AI battle did not end before its time cap.
+    TimeCap,
     Battle(battle::Error),
     Pokemon(pokemon::Error),
 }
@@ -47,6 +60,10 @@ impl fmt::Display for Error {
             }
             Error::NoOptions => write!(f, "training: the AI has no option to choose from"),
             Error::Shields => write!(f, "training: a Pokemon has more than 2 shields"),
+            Error::BadAiBattle(why) => write!(f, "training: invalid AI battle: {why}"),
+            Error::TimeCap => {
+                write!(f, "training: the AI battle did not end before the time cap")
+            }
             Error::Battle(e) => write!(f, "training: {e}"),
             Error::Pokemon(e) => write!(f, "training: {e}"),
         }

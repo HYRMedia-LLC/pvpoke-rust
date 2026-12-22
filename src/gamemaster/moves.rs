@@ -110,113 +110,49 @@ mod tests {
         }
     }
 
-    /// The flag logic on shapes the data does not contain.
+    /// The self debuffing, self buffing, attack debuffing and defense debuffing flags of a move.
+    fn flags(
+        id: &str,
+        buffs: [i32; 2],
+        target: BuffTarget,
+        chance: f64,
+        buffs_self: [i32; 2],
+    ) -> [bool; 4] {
+        let t = build_move_template(&data(id, Some((buffs, target, chance, buffs_self))));
+        [
+            t.self_debuffing,
+            t.self_buffing,
+            t.self_attack_debuffing,
+            t.self_defense_debuffing,
+        ]
+    }
+
+    const NONE: [bool; 4] = [false; 4];
+    const BUFFING: [bool; 4] = [false, true, false, false];
+
+    /// The flag logic of moves that change the user, on shapes the data does not contain.
     #[test]
-    fn buff_flags() {
-        use BuffTarget::*;
-        // (name, id, buffs, target, chance, buffs_self) -> (self debuff, self buff, attack debuff, defense debuff)
-        let cases = [
-            (
-                "self debuff at .5",
-                "X",
-                [-2, 0],
-                User,
-                0.5,
-                [0, 0],
-                [true, false, true, false],
-            ),
-            (
-                "self debuff below .5",
-                "X",
-                [-2, 0],
-                User,
-                0.3,
-                [0, 0],
-                [false; 4],
-            ),
-            (
-                "dragon ascent exempt",
-                "DRAGON_ASCENT",
-                [0, -1],
-                User,
-                1.0,
-                [0, 0],
-                [false; 4],
-            ),
-            (
-                "self buff certain",
-                "X",
-                [0, 1],
-                User,
-                1.0,
-                [0, 0],
-                [false, true, false, false],
-            ),
-            (
-                "self buff chance",
-                "X",
-                [0, 1],
-                User,
-                0.5,
-                [0, 0],
-                [false; 4],
-            ),
-            (
-                "mixed self buff and debuff",
-                "X",
-                [1, -1],
-                User,
-                1.0,
-                [0, 0],
-                [true, true, false, true],
-            ),
-            (
-                "opponent debuff certain",
-                "X",
-                [0, -1],
-                Opponent,
-                1.0,
-                [0, 0],
-                [false, true, false, false],
-            ),
-            (
-                "opponent debuff chance",
-                "X",
-                [0, -1],
-                Opponent,
-                0.125,
-                [0, 0],
-                [false; 4],
-            ),
-            (
-                "both, own side buffed",
-                "X",
-                [0, 1],
-                Both,
-                1.0,
-                [0, 1],
-                [false, true, false, false],
-            ),
-            (
-                "both, own side not buffed",
-                "X",
-                [0, 1],
-                Both,
-                1.0,
-                [0, -1],
-                [false; 4],
-            ),
-        ];
-        for (name, id, buffs, target, chance, buffs_self, want) in cases {
-            let t = build_move_template(&data(id, Some((buffs, target, chance, buffs_self))));
-            let got = [
-                t.self_debuffing,
-                t.self_buffing,
-                t.self_attack_debuffing,
-                t.self_defense_debuffing,
-            ];
-            assert_eq!(got, want, "{name}");
-        }
+    fn user_buff_flags() {
+        let user = |id, buffs, chance| flags(id, buffs, BuffTarget::User, chance, [0, 0]);
+        let attack_debuffing = [true, false, true, false];
+        assert_eq!(user("X", [-2, 0], 0.5), attack_debuffing, "debuff at .5");
+        assert_eq!(user("X", [-2, 0], 0.3), NONE, "debuff below .5");
+        assert_eq!(user("DRAGON_ASCENT", [0, -1], 1.0), NONE, "exempt move");
+        assert_eq!(user("X", [0, 1], 1.0), BUFFING, "certain buff");
+        assert_eq!(user("X", [0, 1], 0.5), NONE, "buff chance");
+        let mixed = [true, true, false, true];
+        assert_eq!(user("X", [1, -1], 1.0), mixed, "buff and debuff");
+    }
+
+    /// The flag logic of moves that change the opponent or both, on shapes the data does not contain.
+    #[test]
+    fn opponent_buff_flags() {
+        let opponent = |chance| flags("X", [0, -1], BuffTarget::Opponent, chance, [0, 0]);
+        assert_eq!(opponent(1.0), BUFFING, "certain debuff");
+        assert_eq!(opponent(0.125), NONE, "debuff chance");
+        let both = |own| flags("X", [0, 1], BuffTarget::Both, 1.0, own);
+        assert_eq!(both([0, 1]), BUFFING, "own side buffed");
+        assert_eq!(both([0, -1]), NONE, "own side not buffed");
     }
 
     #[test]

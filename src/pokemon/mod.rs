@@ -8,27 +8,46 @@
 mod consistency;
 mod cpm;
 mod damage;
+mod damage_table;
 mod forms;
 mod ivs;
 mod moves;
 mod new;
 mod reset;
 mod select;
+mod shadow;
 mod slots;
+mod special;
 mod stats;
 mod usage;
+
+#[cfg(test)]
+mod tests;
 
 use std::borrow::Cow;
 use std::fmt;
 
+pub use consistency::calculate_consistency;
 pub use cpm::{CPMS, NUM_CPMS, cpm_by_level, cpm_index, level_index};
-pub use forms::FormStats;
-pub use ivs::{IvCombination, IvOrder, IvStat};
+pub use damage::initialize_move;
+pub use damage_table::DamageTable;
+pub use forms::{FormStats, battle_form_step, battle_start_form_id, scaled_battle_form};
+pub use ivs::{IvCombination, IvOrder, IvStat, generate_iv_combinations, maximize_stat};
 pub use moves::{BuffTarget, Move, MoveId, MoveTags};
 pub use new::legacy_moves;
+pub(crate) use reset::reset_for_battle_cached;
+pub use select::{
+    add_new_move, auto_select_moves, check_moves, knows_move, knows_move_type, remove_move,
+    replace_move, select_move, select_recommended_moveset,
+};
+pub use shadow::set_shadow_type;
 pub use slots::{ActiveMoves, ChargedSlots};
-pub(crate) use usage::AlignedUse;
-pub use usage::{MoveUsage, MoveUse, sort_move_uses};
+use special::Special;
+pub(crate) use usage::{AlignedUse, generate_aligned_usage, has_unique_pool_ids};
+pub use usage::{
+    MoveUsage, MoveUse, calculate_cycle_dpt, generate_move_usage, generate_move_usage_into,
+    sort_move_uses,
+};
 
 use crate::damage::{NUM_TYPES, Type};
 use crate::gamemaster::{self, FormChange, GameMaster, MoveTemplate, PokemonData};
@@ -74,6 +93,17 @@ pub enum MoveSlot {
     Fast,
     Charged,
     ExtraCharged,
+}
+
+impl MoveSlot {
+    /// The move pool of p for this slot.
+    pub(crate) fn pool<'a>(self, p: &'a Pokemon) -> &'a [MoveId] {
+        match self {
+            MoveSlot::Fast => &p.fast_move_pool,
+            MoveSlot::Charged => &p.charged_move_pool,
+            MoveSlot::ExtraCharged => &p.extra_charged_move_pool,
+        }
+    }
 }
 
 /// The kind of move that made a Pokemon faint.
@@ -143,6 +173,14 @@ impl Arena {
             ..*self
         }
     }
+
+    /// The defender values of the opponent of p now: the copy, or p's own for a mirror cell.
+    pub(crate) fn defender_against(&self, p: &Pokemon) -> Option<Defender> {
+        match self.opponent? {
+            Opponent::Other(d) => Some(d),
+            Opponent::Itself => Some(p.defender()),
+        }
+    }
 }
 
 /// An error of a Pokemon function. The call stops where it fails, with the earlier changes kept.
@@ -207,6 +245,7 @@ impl std::error::Error for Error {}
 /// gamemaster data it borrows is shared and read-only.
 #[derive(Clone, Debug)]
 pub struct Pokemon<'gm> {
+    /// The gamemaster the Pokemon was built from.
     gm: &'gm GameMaster,
     /// The gamemaster entry of the species.
     pub data: &'gm PokemonData,
@@ -290,15 +329,18 @@ pub struct Pokemon<'gm> {
     pub faint_source: Option<FaintSource>,
     /// -1 until the battle logic sets it.
     pub turns_to_ko: f64,
-    /// Shields used so far. The Training AI reads this count.
+    /// The shields this Pokemon used in a real-time battle. The Training AI reads this count.
     pub shields_used: i32,
     /// The ranking weight of the Pokemon as an opponent (default 1).
     pub weight_modifier: f64,
     /// The overall ranking score of the recommended moveset (`select_recommended_moveset`; 0 until then).
     pub overall: f64,
 
-    /// Cached bit flags for hot-loop species/form/tag checks (`FLAG_*`).
-    pub(crate) special: u8,
+    /// The damage version: it changes with every change of an input of the damage other than the stat stages
+    /// and the selected moves (`DamageTable`).
+    pub(crate) dmg_ver: u32,
+    /// The species, form and tag checks of the hot loops.
+    pub(crate) special: Special,
     /// The fast-move baseline of the move usage.
     yawn: Option<&'gm MoveTemplate>,
     /// The work lists of the move usage.
@@ -307,11 +349,6 @@ pub struct Pokemon<'gm> {
 }
 
 impl<'gm> Pokemon<'gm> {
-    /// The gamemaster the Pokemon was built from.
-    pub fn gm(&self) -> &'gm GameMaster {
-        self.gm
-    }
-
     /// The move of an id.
     pub fn mv(&self, id: MoveId) -> &Move<'gm> {
         &self.moves[id.index()]
@@ -322,110 +359,9 @@ impl<'gm> Pokemon<'gm> {
         &mut self.moves[id.index()]
     }
 
-    pub(crate) const FLAG_MEGA: u8 = 1 << 0;
-    pub(crate) const FLAG_AEGISLASH_SHIELD: u8 = 1 << 1;
-    pub(crate) const FLAG_CRAMORANT: u8 = 1 << 2;
-    pub(crate) const FLAG_CRAMORANT_ACTIVE: u8 = 1 << 3;
-    pub(crate) const FLAG_CRAMORANT_GULP: u8 = 1 << 4;
-    pub(crate) const FLAG_MINIOR_METEOR: u8 = 1 << 5;
-    pub(crate) const FLAG_MELMETAL: u8 = 1 << 6;
-    pub(crate) const FLAG_CRESSELIA: u8 = 1 << 7;
-
-    /// Recomputes `special` flags from `data`, `species_id`, `active_form_id` and `species_name`.
-    pub(crate) fn refresh_special(&mut self) {
-        let mut f = 0u8;
-        if self.data.has_tag("mega") {
-            f |= Self::FLAG_MEGA;
-        }
-        if self.active_form_id == "aegislash_shield" {
-            f |= Self::FLAG_AEGISLASH_SHIELD;
-        }
-        if self.species_id == "cramorant" {
-            f |= Self::FLAG_CRAMORANT;
-        }
-        if self.active_form_id == "cramorant" {
-            f |= Self::FLAG_CRAMORANT_ACTIVE;
-        }
-        if matches!(
-            self.active_form_id,
-            "cramorant_gulping" | "cramorant_gorging"
-        ) {
-            f |= Self::FLAG_CRAMORANT_GULP;
-        }
-        if self.active_form_id == "minior_meteor" {
-            f |= Self::FLAG_MINIOR_METEOR;
-        }
-        if self.species_name == "Melmetal" {
-            f |= Self::FLAG_MELMETAL;
-        }
-        if self.species_name == "Cresselia" {
-            f |= Self::FLAG_CRESSELIA;
-        }
-        self.special = f;
-    }
-
-    #[inline(always)]
-    pub(crate) fn is_mega(&self) -> bool {
-        self.special & Self::FLAG_MEGA != 0
-    }
-
-    #[inline(always)]
-    pub(crate) fn is_aegislash_shield(&self) -> bool {
-        self.special & Self::FLAG_AEGISLASH_SHIELD != 0
-    }
-
-    #[inline(always)]
-    pub(crate) fn is_cramorant(&self) -> bool {
-        self.special & Self::FLAG_CRAMORANT != 0
-    }
-
-    #[inline(always)]
-    pub(crate) fn is_cramorant_active(&self) -> bool {
-        self.special & Self::FLAG_CRAMORANT_ACTIVE != 0
-    }
-
-    #[inline(always)]
-    pub(crate) fn is_cramorant_gulp(&self) -> bool {
-        self.special & Self::FLAG_CRAMORANT_GULP != 0
-    }
-
-    #[inline(always)]
-    pub(crate) fn is_minior_meteor(&self) -> bool {
-        self.special & Self::FLAG_MINIOR_METEOR != 0
-    }
-
-    #[inline(always)]
-    pub(crate) fn is_melmetal(&self) -> bool {
-        self.special & Self::FLAG_MELMETAL != 0
-    }
-
-    #[inline(always)]
-    pub(crate) fn is_cresselia(&self) -> bool {
-        self.special & Self::FLAG_CRESSELIA != 0
-    }
-
-    /// The pool of a slot.
-    pub(crate) fn pool(&self, slot: MoveSlot) -> &[MoveId] {
-        match slot {
-            MoveSlot::Fast => &self.fast_move_pool,
-            MoveSlot::Charged => &self.charged_move_pool,
-            MoveSlot::ExtraCharged => &self.extra_charged_move_pool,
-        }
-    }
-
     /// The first move with this id in a list.
     pub(crate) fn find_in(&self, list: &[MoveId], id: &str) -> Option<MoveId> {
         list.iter().copied().find(|&m| self.mv(m).id() == id)
-    }
-
-    /// Whether the Pokemon has the tag.
-    pub fn has_tag(&self, tag: &str) -> bool {
-        self.data.has_tag(tag)
-    }
-
-    /// Whether the Pokemon can use an extra charged move (the "mega" tag).
-    pub fn has_third_charged_move(&self) -> bool {
-        self.has_tag("mega")
     }
 
     /// Whether the selected fast move or a selected charged move has this id. The pools are not searched.
@@ -436,33 +372,6 @@ impl<'gm> Pokemon<'gm> {
                 .iter()
                 .flatten()
                 .any(|m| self.mv(m).id() == id)
-    }
-
-    /// Whether the move id (any case) is in one of the three pools.
-    pub fn knows_move(&self, id: &str) -> bool {
-        let id = id.to_uppercase();
-        [
-            &self.fast_move_pool,
-            &self.charged_move_pool,
-            &self.extra_charged_move_pool,
-        ]
-        .iter()
-        .any(|pool| self.find_in(pool, &id).is_some())
-    }
-
-    /// Whether a fast pool move (not a Hidden Power) or a charged pool move has this type name. The extra
-    /// charged pool is not searched.
-    pub fn knows_move_type(&self, move_type: &str) -> bool {
-        let fast = self.fast_move_pool.iter().map(|&m| self.mv(m));
-        let charged = self.charged_move_pool.iter().map(|&m| self.mv(m));
-        fast.filter(|m| !m.id().contains("HIDDEN_POWER"))
-            .chain(charged)
-            .any(|m| m.move_type().as_str() == move_type)
-    }
-
-    /// The stage of the Pokemon's family (`PokemonData::evolution_stage`).
-    pub fn evolution_stage(&self) -> i32 {
-        self.data.evolution_stage()
     }
 
     /// The last selected charged move that has stat changes with a chance of at least 0.5 and is not
@@ -482,12 +391,14 @@ impl<'gm> Pokemon<'gm> {
             max_hp: self.stats.hp,
         }
     }
+}
 
-    /// The defender values of the arena's opponent now: the copy, or this Pokemon's own for a mirror cell.
-    pub(crate) fn opponent_defender(&self, arena: &Arena) -> Option<Defender> {
-        match arena.opponent? {
-            Opponent::Other(d) => Some(d),
-            Opponent::Itself => Some(self.defender()),
-        }
-    }
+/// Reads the special checks of p again, after a change of its form or its name.
+fn refresh_special(p: &mut Pokemon) {
+    p.special = Special::read(p.data, &p.species_id, p.active_form_id, &p.species_name);
+}
+
+/// The damage tables that hold p are invalid.
+fn stats_changed(p: &mut Pokemon) {
+    p.dmg_ver = p.dmg_ver.wrapping_add(1);
 }

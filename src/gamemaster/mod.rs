@@ -52,10 +52,22 @@ impl From<serde_json::Error> for Error {
     }
 }
 
+/// The site whose results the engine reproduces. The sites use the same method and differ in these rules.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rules {
+    PvPoke,
+    /// Meteor Form of Minior and Blade Form of Aegislash scale their stats by the battle form step of Pokemon GO
+    /// (`pokemon::battle_form_step`). The EUIC duplicate of a species is in every cup, and the Great League duplicates
+    /// are also in the Halloween Cup.
+    PvPRank,
+}
+
 /// The decoded gamemaster.json: the Pokemon sorted by species name, the lookups built. It is immutable after
 /// `parse` and safe to share between workers.
 #[derive(Clone, Debug)]
 pub struct GameMaster {
+    /// Whose rankings the engine reproduces.
+    pub rules: Rules,
     pub settings: Settings,
     /// leads, closers, switches, chargers, attackers.
     pub ranking_scenarios: Vec<Scenario>,
@@ -93,7 +105,7 @@ impl GameMaster {
     /// It checks the invariants and gives `Error::Invalid` with the violations: every Pokemon and move id is
     /// unique, every species id uses only `[a-z0-9_]` (the ranker's species order needs it), and every
     /// fast, charged and extra charged pool move exists in the moves.
-    pub fn parse(b: &[u8]) -> Result<GameMaster, Error> {
+    pub fn parse(b: &[u8], rules: Rules) -> Result<GameMaster, Error> {
         let raw: GameMasterJson = serde_json::from_slice(strip_bom(b))?;
         let settings = raw.settings.ok_or(Error::SettingsMissing)?;
         validate(&settings, &raw.ranking_scenarios, &raw.pokemon, &raw.moves)?;
@@ -116,6 +128,7 @@ impl GameMaster {
             .collect();
         let move_templates = raw.moves.iter().map(build_move_template).collect();
         Ok(GameMaster {
+            rules,
             settings,
             ranking_scenarios: raw.ranking_scenarios,
             cups: raw.cups,

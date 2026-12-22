@@ -8,7 +8,7 @@ use super::output::{MatchupOut, MovesOut, Moveset, RankEntry};
 use super::score::max_nan;
 use super::{DEFAULT_LEVEL_CAP, Error, level_cap_of};
 use crate::gamemaster::{GameMaster, OverrideSet};
-use crate::pokemon::{Arena, MoveSlot, MoveUse, Pokemon};
+use crate::pokemon::{Arena, MoveSlot, MoveUse, Pokemon, calculate_consistency, select_move};
 
 /// The five scenario rankings the overall ranking reads, in its order.
 pub const OVERALL_CATEGORIES: [&str; 5] = ["leads", "closers", "switches", "chargers", "attackers"];
@@ -183,7 +183,7 @@ fn final_overall<'gm>(
     scores: [Option<f64>; 5],
 ) -> Result<(OverallEntry<'gm>, f64), Error> {
     let p = overall_pokemon(gm, arena, &row)?;
-    let consistency = p.calculate_consistency();
+    let consistency = calculate_consistency(&p);
     // A scenario score without a value counts as 0.
     let mut score = overall_score(scores.map(|s| s.unwrap_or(0.0)), consistency);
 
@@ -227,13 +227,13 @@ fn overall_pokemon<'gm>(
         (MoveSlot::ExtraCharged, 2),
     ];
     for (m, (slot, index)) in row.moveset.ids.iter().zip(slots) {
-        let in_pool = p.pool(slot).iter().any(|&x| p.mv(x).id() == m);
+        let in_pool = slot.pool(&p).iter().any(|&x| p.mv(x).id() == m);
         if !in_pool && m != "none" && gm.move_data(m).is_none() {
             return Err(Error::OverallMove(format!(
                 "{id}: {m} has no gamemaster move"
             )));
         }
-        p.select_move(slot, m, index, false, arena)
+        select_move(&mut p, slot, m, index, false, arena)
             .map_err(|e| Error::Pokemon(id.clone(), e))?;
     }
     Ok(p)

@@ -9,7 +9,7 @@ Load the PvPoke game master and select a cup and scenario.
 
 ## How to get to it (user POV)
 
-Run `cargo run --locked --example battle`. The example calls `GameMaster::parse` and `cup_by_name`.
+Run `cargo run --locked --example battle`. The example calls `GameMaster::parse` with `Rules::PvPoke` and `cup_by_name`.
 
 ## Driving it with scripts/verify.sh
 

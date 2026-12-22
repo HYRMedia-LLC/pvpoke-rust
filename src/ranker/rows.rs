@@ -1,12 +1,19 @@
-//! Each row plays one Pokemon against each target. In a symmetric scenario,
-//! a later row can reuse the ratings and move usage of an earlier battle.
+//! The matchups of a scenario: each Pokemon of the list (a row) against each target, the symmetric shortcut, and
+//! the move usage totals.
+//!
+//! The battle of a cell gives the ratings and the move usage of both sides, aligned to the pools of each Pokemon
+//! (`Add`). The commit (`Commit::row`) adds the usage to the row's totals in target order and keeps the opponent's
+//! usage for the row that reuses the cell. Only the commit depends on the order.
 
 use std::cmp::Ordering;
 
-use super::{Error, MoveSelectMode};
-use crate::battle::{Battle, scenario_energy};
+use super::Error;
+use super::commit::Recorded;
+use crate::battle::{Battle, scenario_energy, set_pair, simulate_cached};
 use crate::gamemaster::Scenario;
-use crate::pokemon::{AlignedUse, MoveUsage, Pokemon};
+use crate::pokemon::{
+    AlignedUse, MoveUsage, Pokemon, generate_aligned_usage, generate_move_usage_into,
+};
 
 pub(super) type Add = AlignedUse;
 
@@ -66,86 +73,142 @@ pub(super) struct Row {
     pub totals: Vec<Option<f64>>,
 }
 
-/// Reuse the move usage buffers for both sides of each matchup.
+/// What the final pass reads of a Pokemon after the matchup loop: the state that its last battle left.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Readout<'gm> {
+    /// The fast move: id, power, STAB and cooldown.
+    pub fast: Option<(&'gm str, f64, f64, f64)>,
+    /// The charged slots, `None` for an empty slot.
+    pub charged: Vec<Option<&'gm str>>,
+    /// The energy of each active charged move.
+    pub active_energies: Vec<i32>,
+    pub shadow_atk_mult: f64,
+    pub atk: f64,
+}
+
+impl<'gm> Readout<'gm> {
+    /// The readout of p as it is now.
+    pub fn of(p: &Pokemon<'gm>) -> Readout<'gm> {
+        Readout {
+            fast: p.fast_move.map(|m| {
+                let m = p.mv(m);
+                (
+                    m.id(),
+                    f64::from(m.power()),
+                    m.stab,
+                    f64::from(m.cooldown()),
+                )
+            }),
+            charged: p
+                .charged_moves
+                .iter()
+                .map(|m| m.map(|m| p.mv(m).id()))
+                .collect(),
+            active_energies: p
+                .active_charged_moves
+                .iter()
+                .map(|m| p.mv(m).energy())
+                .collect(),
+            shadow_atk_mult: p.shadow_atk_mult,
+            atk: p.stats.atk,
+        }
+    }
+}
+
+/// The reused buffers of the battle of a cell: the move usage of both sides, the usage aligned to the pools of
+/// each side, whether a side with an extra charged pool got a usage without extra charged moves (an error when
+/// the usage is added to a row), and the 1-entry cross-scenario usage cache of each side for the current `(i, t)` pair.
 #[derive(Default)]
 pub(super) struct CellScratch<'gm> {
     usage: [MoveUsage<'gm>; 2],
     pub aligned: [Vec<Add>; 2],
     pub no_extra: [bool; 2],
+    pub cached: [Vec<Add>; 2],
 }
 
-/// Set both slots, then simulate the battle in force mode. Auto mode gives
-/// each side a neutral rating. On a private list, the worker can skip
-/// target usage when no later row will read it.
-pub(super) fn play_cell<'gm>(
+impl CellScratch<'_> {
+    /// The aligned usage of a side: of the cell just played, or the cached one.
+    pub fn side(&self, k: usize, from_cache: bool) -> &[Add] {
+        if from_cache {
+            &self.cached[k]
+        } else {
+            &self.aligned[k]
+        }
+    }
+}
+
+/// The battle of a force-mode cell in scenario `sc` and its ratings. `clear_table` and `cached` are the ones of
+/// `set_pair` and `simulate_cached`.
+pub(super) fn simulate_force<'gm>(
     b: &mut Battle,
     pk: &mut [Pokemon<'gm>],
     (i, t): (usize, usize),
     sc: &Scenario,
-    mode: MoveSelectMode,
+    clear_table: bool,
+    cached: [bool; 2],
+) -> Result<Ratings, Error> {
+    set_pair(b, pk, (i, t), clear_table)?;
+    pk[i].set_shields(sc.shields[0]);
+    pk[t].set_shields(sc.shields[1]);
+    if pk[i].fast_move.is_none() || pk[t].fast_move.is_none() {
+        return Err(Error::MissingMove(format!(
+            "{} or {}",
+            pk[i].species_id, pk[t].species_id
+        )));
+    }
+    let (pe, oe) = scenario_energy(&pk[i], &pk[t], sc.energy);
+    pk[i].start_energy = pe;
+    pk[t].start_energy = oe;
+    simulate_cached(b, pk, cached)?;
+    Ok(rate(&pk[i], &pk[t]))
+}
+
+/// The cell of an auto-mode run: no battle runs, and every rating is 500. Both Pokemon are set into the battle and
+/// reset, then the move usage of i is aligned to its pools into `s.aligned[0]`.
+pub(super) fn play_auto<'gm>(
+    b: &mut Battle,
+    pk: &mut [Pokemon<'gm>],
+    (i, t): (usize, usize),
     s: &mut CellScratch<'gm>,
-    target_usage: bool,
 ) -> Result<Ratings, Error> {
     b.set_new_pokemon(pk, i, 0)?;
     b.set_new_pokemon(pk, t, 1)?;
-    let mut r = Ratings {
+    for k in [i, t] {
+        let arena = b.arena(pk, k);
+        pk[k]
+            .reset(false, &arena)
+            .map_err(|e| Error::Pokemon(pk[k].species_id.clone(), e))?;
+    }
+    side_usage(b, pk, (i, t), 0, false, s)?;
+    Ok(Ratings {
         rating: NEUTRAL_RATING,
         adj: f64::from(NEUTRAL_RATING),
         op: NEUTRAL_RATING,
         adj_op: f64::from(NEUTRAL_RATING),
-    };
-    match mode {
-        MoveSelectMode::Auto => {
-            for k in [i, t] {
-                let arena = b.arena(pk, k);
-                pk[k]
-                    .reset(false, &arena)
-                    .map_err(|e| Error::Pokemon(pk[k].species_id.clone(), e))?;
-            }
-        }
-        MoveSelectMode::Force => {
-            pk[i].set_shields(sc.shields[0]);
-            pk[t].set_shields(sc.shields[1]);
-            if pk[i].fast_move.is_none() || pk[t].fast_move.is_none() {
-                return Err(Error::MissingMove(format!(
-                    "{} or {}",
-                    pk[i].species_id, pk[t].species_id
-                )));
-            }
-            let (pe, oe) = scenario_energy(&pk[i], &pk[t], sc.energy);
-            pk[i].start_energy = pe;
-            pk[t].start_energy = oe;
-            b.simulate(pk)?;
-            r = rate(&pk[i], &pk[t]);
-        }
-    }
-
-    side_usage(b, pk, (i, t), 0, s)?;
-    if target_usage {
-        side_usage(b, pk, (t, i), 1, s)?;
-    } else {
-        s.aligned[1].clear();
-        s.no_extra[1] = false;
-    }
-    Ok(r)
+    })
 }
 
 /// The move usage of side k of the cell just played: p's usage, weighed by o's weight modifier, aligned to p's
-/// pools into `s.aligned[k]`.
+/// pools into `s.aligned[k]`. `unique` says that no pool of p has the same move id twice (`has_unique_pool_ids`).
 pub(super) fn side_usage<'gm>(
     b: &Battle,
     pk: &mut [Pokemon<'gm>],
     (p, o): (usize, usize),
     k: usize,
+    unique: bool,
     s: &mut CellScratch<'gm>,
 ) -> Result<(), Error> {
     let w = pk[o].weight_modifier;
     let arena = b.arena(pk, p);
-    pk[p]
-        .generate_move_usage_into(w, &arena, &mut s.usage[k])
-        .map_err(|e| Error::Pokemon(pk[p].species_id.clone(), e))?;
-    s.no_extra[k] = !align(&pk[p], &s.usage[k], &mut s.aligned[k]);
-    Ok(())
+    let p = &mut pk[p];
+    let computed = if unique {
+        s.no_extra[k] = false;
+        generate_aligned_usage(p, w, &arena, &mut s.aligned[k])
+    } else {
+        generate_move_usage_into(p, w, &arena, &mut s.usage[k])
+            .map(|()| s.no_extra[k] = !align(p, &s.usage[k], &mut s.aligned[k]))
+    };
+    computed.map_err(|e| Error::Pokemon(p.species_id.clone(), e))
 }
 
 /// The ratings of the battle that p (slot 0) and o (slot 1) just played, adjusted by the shields burned and
@@ -251,7 +314,9 @@ pub(super) fn symmetric(sc: &Scenario) -> bool {
     sc.shields[0] == sc.shields[1] && sc.energy[0] == sc.energy[1]
 }
 
-/// The targets, species IDs and move pool sizes stay fixed for the run.
+/// The static shape of the matchups of a run, read by the commit and by every worker: the targets (list
+/// indexes), the target index of each list Pokemon, the species ids and the pool size of each list Pokemon.
+/// None of it changes after the list build.
 pub(super) struct Shape {
     pub targets: Vec<usize>,
     /// The target index of each list Pokemon, `None` when it is not a target.
@@ -280,6 +345,22 @@ impl Shape {
         self.ids.len()
     }
 
+    /// A shape from ids and pool sizes, for a test that needs no Pokemon.
+    #[cfg(test)]
+    pub fn for_test(ids: &[&str], pools: &[usize], targets: Vec<usize>) -> Shape {
+        let mut target_pos = vec![None; ids.len()];
+        for (j, &t) in targets.iter().enumerate() {
+            target_pos[t] = Some(j);
+        }
+        Shape {
+            targets,
+            target_pos,
+            ids: ids.iter().map(|s| s.to_string()).collect(),
+            pools: pools.to_vec(),
+        }
+    }
+
+    /// The number of pool moves of list Pokemon x.
     pub fn pool(&self, x: usize) -> usize {
         self.pools[x]
     }
@@ -304,35 +385,7 @@ pub(super) struct Cell<'a> {
     pub no_extra: [bool; 2],
 }
 
-/// Play cells in scenario order on a single battle and Pokemon list.
-pub(super) struct Cells<'a, 'gm> {
-    pub battle: &'a mut Battle,
-    pub list: &'a mut [Pokemon<'gm>],
-    pub scenario: &'a Scenario,
-    pub mode: MoveSelectMode,
-    pub scratch: &'a mut CellScratch<'gm>,
-}
-
-impl Cells<'_, '_> {
-    pub fn play(&mut self, i: usize, t: usize, target_usage: bool) -> Result<Cell<'_>, Error> {
-        let ratings = play_cell(
-            self.battle,
-            self.list,
-            (i, t),
-            self.scenario,
-            self.mode,
-            self.scratch,
-            target_usage,
-        )?;
-        Ok(Cell {
-            ratings,
-            usage: [&self.scratch.aligned[0], &self.scratch.aligned[1]],
-            no_extra: self.scratch.no_extra,
-        })
-    }
-}
-
-/// The commit of the matchups of one scenario in the reference order (`rankRowsSerial`): row after row, target
+/// The commit of the matchups of one scenario in the reference order: row after row, target
 /// after target, the matches, the row rating and the move usage totals. A mirrored cell takes the ratings of
 /// the earlier cell with the sides swapped and the usage that cell gave the target.
 pub(super) struct Commit<'s> {
@@ -342,8 +395,6 @@ pub(super) struct Commit<'s> {
     /// order that row reads it (row order is target order).
     reused: Vec<Vec<Add>>,
     pub rows: Vec<Row>,
-    /// The real cells read.
-    pub played: usize,
 }
 
 impl<'s> Commit<'s> {
@@ -353,17 +404,12 @@ impl<'s> Commit<'s> {
             symmetric: symmetric(sc),
             reused: vec![Vec::new(); shape.rows()],
             rows: Vec::with_capacity(shape.rows()),
-            played: 0,
         }
     }
 
-    /// Read the name before the row starts. A previous battle can change it.
-    pub fn row(
-        &mut self,
-        cells: &mut Cells,
-        prepared: &mut super::parallel::PreparedRow,
-    ) -> Result<(), Error> {
-        let species_name = cells.list[self.rows.len()].species_name.to_string();
+    /// Commits the next row, with the species name of its Pokemon when the row starts; its real cells come
+    /// from `cells`, in target order.
+    pub fn row(&mut self, species_name: String, cells: &mut Recorded) -> Result<(), Error> {
         let shape = self.shape;
         let (i, n) = (self.rows.len(), shape.rows());
         let mut matches = Vec::with_capacity(shape.targets.len());
@@ -391,11 +437,7 @@ impl<'s> Commit<'s> {
                 read += len;
                 continue;
             }
-            let c = match prepared.take(j) {
-                Some(cell) => cell,
-                None => cells.play(i, t, true)?,
-            };
-            self.played += 1;
+            let c = cells.next(i, t)?;
             matches.push(Match::new(j, c.ratings));
             sum += c.ratings.adj;
             if c.no_extra[0] {
