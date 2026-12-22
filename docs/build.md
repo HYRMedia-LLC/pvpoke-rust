@@ -29,9 +29,15 @@ Use the same computer and game master for each comparison.
 ```sh
 cargo fmt --all --check
 cargo clippy --locked --all-targets -- -D warnings
+scripts/lint/methods.sh
 scripts/verify.sh
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
 ```
+
+Clippy rejects a function with more than 100 lines or a cognitive complexity above 25.
+[methods.sh](../scripts/lint/methods.sh) rejects a type with more than 25 methods, not counting trait implementations.
+Split a function or type over a limit by the jobs that it does. Do not raise a limit.
+If you change a script in `scripts/lint`, run `scripts/lint/methods_test.sh`.
 
 Open `target/doc/pvpoke_rust/index.html` for the API reference.
 See the [CI workflow](../.github/workflows/ci.yml) for the complete build.

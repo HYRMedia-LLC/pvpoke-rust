@@ -1,0 +1,4 @@
+# No god functions: split a function over a limit by the jobs that it does. Do not raise a limit.
+# scripts/lint/methods.sh has the limit of the methods of a type.
+too-many-lines-threshold = 100
+cognitive-complexity-threshold = 25

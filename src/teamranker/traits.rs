@@ -85,62 +85,116 @@ pub fn generate_traits(
     let (Some(fastest), Some(best)) = (p.fastest_charged_move, p.best_charged_move) else {
         return Err(Error::NilChargedMove);
     };
-    let cooldown = f64::from(fm.cooldown());
-    let gain = f64::from(fm.energy_gain());
     let mut t = Traits::default();
+    let bulk_rating = add_bulk(&mut t, p, cp);
+    add_speed(&mut t, fm, p.mv(fastest));
+    let pressure = Pressure {
+        p,
+        fast: fm,
+        target_def: cp_table(cp, 120.0, 75.0, 150.0, 170.0),
+    };
+    add_coverage(&mut t, &pressure)?;
 
-    // Bulkiness.
+    let energy_driven =
+        f64::from(fm.energy_gain()) / f64::from(fm.cooldown()) >= ENERGY_RATE_MIN / TURN_MS;
+    // The switch and safety scores.
+    if let Some(r) = r {
+        let high = |i: usize| r.scores.get(i).is_some_and(|&s| s >= SCORE_HIGH);
+        if (high(2) || high(3)) && energy_driven {
+            t.pros.push("Dynamic");
+        }
+    }
+
+    add_pressure(&mut t, &pressure, p.mv(best));
+    add_typing(&mut t, p, bulk_rating);
+    add_archetypes(&mut t, p, energy_driven);
+
+    // The consistency.
+    if let Some(r) = r
+        && r.scores.get(5).is_some_and(|&c| c <= CONSISTENCY_LOW)
+    {
+        t.cons.push("Inconsistent");
+    }
+    Ok(t)
+}
+
+/// The bulk trait and its rating, from -2 (glassy) to 2 (extremely bulky).
+fn add_bulk(t: &mut Traits, p: &Pokemon, cp: i32) -> i32 {
     let bulk = p.stats.def * f64::from(p.stats.hp) * p.shadow_def_mult;
-    let bulk_scale = cp_table(
+    let scale = cp_table(
         cp,
         [12500.0, 14000.0, 17000.0, 23000.0],
         [4000.0, 6000.0, 8000.0, 12000.0],
         [19000.0, 22000.0, 25000.0, 31000.0],
         [27000.0, 30000.0, 35000.0, 39000.0],
     );
-    let mut bulk_rating = 0;
-    if bulk <= bulk_scale[0] {
+    if bulk <= scale[0] {
         let glass = libm::pow(p.stats.atk * p.shadow_atk_mult, 2.0) > bulk;
         t.cons.push(if glass { "Glass Cannon" } else { "Glassy" });
-        bulk_rating = -2;
-    } else if bulk <= bulk_scale[1] {
+        -2
+    } else if bulk <= scale[1] {
         t.cons.push("Less Bulky");
-        bulk_rating = -1;
-    } else if bulk >= bulk_scale[3] {
+        -1
+    } else if bulk >= scale[3] {
         t.pros.push("Extremely Bulky");
-        bulk_rating = 2;
-    } else if bulk >= bulk_scale[2] {
+        2
+    } else if bulk >= scale[2] {
         t.pros.push("Bulky");
-        bulk_rating = 1;
+        1
+    } else {
+        0
     }
+}
 
+/// The traits of the fastest charged move activation and of the fast move duration.
+fn add_speed(t: &mut Traits, fast: &Move, fastest_charged: &Move) {
     // The charged move activation speed in seconds (the average over two cycles).
-    let fastest_energy = f64::from(p.mv(fastest).energy());
-    let activation =
-        ((fastest_energy * CHARGED_CYCLES) / gain).ceil() * cooldown * (1.0 / MS_PER_SECOND);
+    let cooldown = f64::from(fast.cooldown());
+    let gain = f64::from(fast.energy_gain());
+    let energy = f64::from(fastest_charged.energy());
+    let activation = ((energy * CHARGED_CYCLES) / gain).ceil() * cooldown * (1.0 / MS_PER_SECOND);
     if activation <= SPAMMY_MAX {
         t.pros.push("Spammy");
     } else if activation >= SLOW_MIN {
         t.cons.push("Slow");
     }
 
-    // The fast move duration.
-    if fm.cooldown() == AGILE_COOLDOWN {
+    if fast.cooldown() == AGILE_COOLDOWN {
         t.pros.push("Agile");
-    } else if fm.cooldown() >= CLUMSY_COOLDOWN {
+    } else if fast.cooldown() >= CLUMSY_COOLDOWN {
         t.cons.push("Clumsy");
     }
+}
 
-    // The power of a charged move per cycle against a typical defense.
-    let target_def = cp_table(cp, 120.0, 75.0, 150.0, 170.0);
-    let charged_pressure = |m: &Move, eff: f64| {
-        let power =
-            (f64::from(m.power()) * m.stab * p.shadow_atk_mult * eff) * (p.stats.atk / target_def);
-        let speed = (f64::from(m.energy()) / gain).ceil() * (cooldown / TURN_MS);
+/// The power of the moves of p against a typical defense.
+struct Pressure<'p, 'gm> {
+    p: &'p Pokemon<'gm>,
+    fast: &'p Move<'gm>,
+    target_def: f64,
+}
+
+impl Pressure<'_, '_> {
+    /// The damage of the fast move for each turn.
+    fn fast(&self) -> f64 {
+        let (p, m) = (self.p, self.fast);
+        ((f64::from(m.power()) * m.stab * p.shadow_atk_mult) * (p.stats.atk / self.target_def))
+            / (f64::from(m.cooldown()) / TURN_MS)
+    }
+
+    /// The power of a charged move for each cycle, at an effectiveness.
+    fn charged(&self, m: &Move, eff: f64) -> f64 {
+        let p = self.p;
+        let power = (f64::from(m.power()) * m.stab * p.shadow_atk_mult * eff)
+            * (p.stats.atk / self.target_def);
+        let speed = (f64::from(m.energy()) / f64::from(self.fast.energy_gain())).ceil()
+            * (f64::from(self.fast.cooldown()) / TURN_MS);
         power * (CYCLE_TURNS / speed)
-    };
+    }
+}
 
-    // The charged move coverage.
+/// The charged move coverage trait.
+fn add_coverage(t: &mut Traits, pressure: &Pressure) -> Result<(), Error> {
+    let p = pressure.p;
     let mut average_power = 0.0;
     let (mut resisting, mut super_effective) = (0, 0);
     for defender in &Type::ALL[..NUM_TYPES] {
@@ -148,7 +202,7 @@ pub fn generate_traits(
         for m in p.charged_moves.iter().flatten() {
             let m = p.mv(m);
             let eff = effectiveness(m.move_type(), [*defender, Type::None]);
-            power = power.max(charged_pressure(m, eff));
+            power = power.max(pressure.charged(m, eff));
             best_eff = best_eff.max(eff);
         }
         average_power += power;
@@ -160,77 +214,67 @@ pub fn generate_traits(
     }
     average_power /= NUM_TYPES as f64;
 
-    let mut inflexible = false;
+    let one_type = has_one_charged_type(p)?;
     if resisting == 0 && super_effective >= 5 && average_power >= FLEXIBLE_POWER {
         t.pros.push("Flexible");
-    } else if resisting >= 2 && average_power <= INFLEXIBLE_POWER && p.species_id != "mew" {
-        t.cons.push("Inflexible");
-        inflexible = true;
-    }
-
-    // One charged move, or two of the same type.
-    let cms = p.charged_moves;
-    let mut one_move = cms.len() < 2 || cms.get(1).is_none();
-    if !one_move && cms.len() == 2 {
-        let (a, b) = (
-            cms.get(0).ok_or(Error::NilChargedMove)?,
-            cms.get(1).unwrap(),
-        );
-        one_move = p.mv(a).move_type() == p.mv(b).move_type();
-    }
-    if one_move && !inflexible {
-        t.cons.push("Inflexible");
-    }
-
-    let energy_driven = gain / cooldown >= ENERGY_RATE_MIN / TURN_MS;
-
-    // The switch and safety scores.
-    if let Some(r) = r {
-        let high = |i: usize| r.scores.get(i).is_some_and(|&s| s >= SCORE_HIGH);
-        if (high(2) || high(3)) && energy_driven {
-            t.pros.push("Dynamic");
+        if one_type {
+            t.cons.push("Inflexible");
         }
+    } else if one_type
+        || (resisting >= 2 && average_power <= INFLEXIBLE_POWER && p.species_id != "mew")
+    {
+        t.cons.push("Inflexible");
     }
+    Ok(())
+}
 
-    // The fast move pressure.
-    let dpt = ((f64::from(fm.power()) * fm.stab * p.shadow_atk_mult) * (p.stats.atk / target_def))
-        / (cooldown / TURN_MS);
+/// Whether p has one charged move, or two of the same type.
+fn has_one_charged_type(p: &Pokemon) -> Result<bool, Error> {
+    let slots = p.charged_moves;
+    let Some(b) = slots.get(1) else {
+        return Ok(true);
+    };
+    if slots.len() != 2 {
+        return Ok(false);
+    }
+    let a = slots.get(0).ok_or(Error::NilChargedMove)?;
+    Ok(p.mv(a).move_type() == p.mv(b).move_type())
+}
+
+/// The fast move pressure and shield pressure traits.
+fn add_pressure(t: &mut Traits, pressure: &Pressure, best_charged: &Move) {
+    let dpt = pressure.fast();
     if dpt >= FAST_HIGH {
         t.pros.push("Fast Move Pressure");
     } else if dpt <= FAST_LOW {
         t.cons.push("Low Fast Move Pressure");
     }
 
-    // The charged move and shield pressure.
-    let shield_pressure = charged_pressure(p.mv(best), 1.0);
-    if shield_pressure >= SHIELD_HIGH || p.species_id == "aegislash_shield" {
+    let shield_pressure = pressure.charged(best_charged, 1.0);
+    if shield_pressure >= SHIELD_HIGH || pressure.p.species_id == "aegislash_shield" {
         t.pros.push("Shield Pressure");
     } else if shield_pressure <= SHIELD_LOW {
         t.cons.push("Low Shield Pressure");
     }
+}
 
-    // The defensive typing.
-    let (mut resistances, mut weaknesses, mut double_weaknesses) = (0, 0, 0);
-    for &e in &p.type_eff {
-        if e < RESIST_MAX {
-            resistances += 1;
-        } else if e > WEAK_MIN {
-            weaknesses += 1;
-            if e > DOUBLE_WEAK_MIN {
-                double_weaknesses += 1;
-            }
-        }
-    }
+/// The defensive typing traits.
+fn add_typing(t: &mut Traits, p: &Pokemon, bulk_rating: i32) {
+    let count = |f: fn(f64) -> bool| p.type_eff.iter().filter(|&&e| f(e)).count();
+    let resistances = count(|e| e < RESIST_MAX);
+    let weaknesses = count(|e| e > WEAK_MIN);
     if resistances >= 6 && weaknesses < resistances && bulk_rating >= 0 {
         t.pros.push("Defensive");
     } else if weaknesses >= 5 && weaknesses > resistances {
         t.cons.push("Vulnerable");
     }
-    if double_weaknesses > 0 {
+    if count(|e| e > DOUBLE_WEAK_MIN) > 0 {
         t.cons.push("Volatile");
     }
+}
 
-    // The move archetypes.
+/// The traits of certain moves and form changes.
+fn add_archetypes(t: &mut Traits, p: &Pokemon, energy_driven: bool) {
     let has_any = |ids: &[&str]| ids.iter().any(|id| p.has_move(id));
     if has_any(&[
         "OCTAZOOKA",
@@ -260,14 +304,6 @@ pub fn generate_traits(
     if (technical_moves || self_debuffing || p.form_change.is_some()) && energy_driven {
         t.cons.push("Technical");
     }
-
-    // The consistency.
-    if let Some(r) = r
-        && r.scores.get(5).is_some_and(|&c| c <= CONSISTENCY_LOW)
-    {
-        t.cons.push("Inconsistent");
-    }
-    Ok(t)
 }
 
 // The similarity points.

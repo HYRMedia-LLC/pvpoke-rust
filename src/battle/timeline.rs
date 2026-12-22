@@ -159,46 +159,44 @@ pub(super) fn move_values(
     values
 }
 
-impl Battle {
-    /// The display time after a shield in a round of two charged moves with priority.
-    pub(super) fn shield_display_time(&self, display_time: &mut i32) {
-        if self.use_priority && self.round_charged_move_used > 0 && self.round_shield_used {
-            *display_time = self.time;
-        }
+/// The display time after a shield in a round of two charged moves with priority.
+pub(super) fn shield_display_time(b: &Battle, display_time: &mut i32) {
+    if b.use_priority && b.round_charged_move_used > 0 && b.round_shield_used {
+        *display_time = b.time;
     }
+}
 
-    /// `pushEvent`: an event at the current turn (values [0] when there are none). The caller checks
-    /// `O::EVENTS` before it builds the values.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn push_event<O: Observer>(
-        &self,
-        pk: &[Pokemon],
-        obs: &mut O,
-        kind: EventKind,
-        name: &str,
-        actor: usize,
-        time: i32,
-        values: Vec<Value>,
-        editable: bool,
-    ) {
-        let values = if values.is_empty() {
-            vec![Value::Int(0)]
-        } else {
-            values
-        };
-        let [a, b] = self.cell;
-        obs.event(TimelineEvent {
-            kind,
-            name: name.to_string(),
-            actor,
-            time,
-            turn: self.turns,
-            values,
-            editable,
-            forms: [
-                pk[a].species_name.to_string(),
-                pk[b].species_name.to_string(),
-            ],
-        });
-    }
+/// `pushEvent`: an event at the current turn (values [0] when there are none). The caller checks
+/// `O::EVENTS` before it builds the values.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn push_event<O: Observer>(
+    b: &Battle,
+    pk: &[Pokemon],
+    obs: &mut O,
+    kind: EventKind,
+    name: &str,
+    actor: usize,
+    time: i32,
+    values: Vec<Value>,
+    editable: bool,
+) {
+    let values = if values.is_empty() {
+        vec![Value::Int(0)]
+    } else {
+        values
+    };
+    let [slot0, slot1] = b.cell;
+    obs.event(TimelineEvent {
+        kind,
+        name: name.to_string(),
+        actor,
+        time,
+        turn: b.turns,
+        values,
+        editable,
+        forms: [
+            pk[slot0].species_name.to_string(),
+            pk[slot1].species_name.to_string(),
+        ],
+    });
 }

@@ -12,7 +12,9 @@ use std::fmt;
 pub use overrides::override_moveset;
 
 use crate::gamemaster::{Cup, Filter, GameMaster, OverrideSet, PokemonData, RankingEntry};
-use crate::pokemon::{self, Arena, CPMS, MoveSlot, NUM_CPMS, Pokemon};
+use crate::pokemon::{
+    self, Arena, CPMS, MoveSlot, NUM_CPMS, Pokemon, auto_select_moves, select_move,
+};
 use filter::{passes_filters, reads_move_pools};
 
 /// The options of `filtered_list`.
@@ -133,8 +135,7 @@ pub(crate) fn filtered_species<'gm>(
         if let Some(rd) = o.ranking_data {
             match rank_index.get(p.species_id.as_str()) {
                 Some(&i) => select_from_ranking(&mut p, &rd[i], arena)?,
-                None => p
-                    .auto_select_moves(2, arena)
+                None => auto_select_moves(&mut p, 2, arena)
                     .map_err(|e| Error::AutoSelect(p.species_id.clone(), e))?,
             }
         }
@@ -199,7 +200,7 @@ impl<'a, 'gm> Checks<'a, 'gm> {
         p.initialize_at_cp(self.arena).map_err(Error::New)?;
         let keep = (self.low_stat || meets_stat_product(&p, self.cp, self.min_stats))
             // Shadows that cannot reach a low enough level are banned from Little Cup.
-            && !(self.cp == 500 && p.has_tag("shadow") && p.level < 8.0)
+            && !(self.cp == 500 && p.data.has_tag("shadow") && p.level < 8.0)
             && (!self.pool_filters
                 || passes_filters(p.data, &p.species_id, Some(&p), self.cp, &self.filters));
         Ok(keep.then_some(p))
@@ -235,7 +236,7 @@ fn select_from_ranking(p: &mut Pokemon, r: &RankingEntry, arena: &Arena) -> Resu
         return Err(Error::NoRankingMoves(p.species_id.clone()));
     };
     let select = |p: &mut Pokemon, slot, id: &str, index| {
-        p.select_move(slot, id, index, false, arena)
+        select_move(p, slot, id, index, false, arena)
             .map_err(|e| Error::Ranking(p.species_id.clone(), e))
     };
     select(p, MoveSlot::Fast, &fast.move_id, 0)?;
@@ -244,7 +245,7 @@ fn select_from_ranking(p: &mut Pokemon, r: &RankingEntry, arena: &Arena) -> Resu
         select(p, MoveSlot::Charged, &second.move_id, 1)?;
     }
     if let Some(extra) = u.extra_charged_moves.first()
-        && p.has_third_charged_move()
+        && p.data.has_third_charged_move()
     {
         select(p, MoveSlot::ExtraCharged, &extra.move_id, 2)?;
     }

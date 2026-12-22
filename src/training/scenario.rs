@@ -107,7 +107,8 @@ impl Ai<'_> {
         s.clear_pokemon();
         s.set_new_pokemon(pk, poke, 0)?;
         s.set_new_pokemon(pk, opponent, 1)?;
-        b.attach_scenario(self.side, [Some(poke), Some(opponent)], &[poke, opponent]);
+        b.venues
+            .attach_scenario(self.side, [Some(poke), Some(opponent)], &[poke, opponent]);
 
         let mut matchups = Vec::with_capacity(((saved[0].0 + 1) * (saved[1].0 + 1)) as usize);
         let (mut total_weight, mut weighted_sum) = (0, 0);
@@ -145,8 +146,10 @@ impl Ai<'_> {
                 p.start_cooldown,
             ) = (saved[k].0, saved[k].1, saved[k].2, saved[k].3);
         }
-        s.reset(pk, poke, false)?;
-        s.reset(pk, opponent, false)?;
+        let arena = s.arena(pk, poke);
+        pk[poke].reset(false, &arena)?;
+        let arena = s.arena(pk, opponent);
+        pk[opponent].reset(false, &arena)?;
         // The reset restored the form of the call; later resets start from the original form.
         for (k, i) in [poke, opponent].into_iter().enumerate() {
             let p = &mut pk[i];

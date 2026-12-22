@@ -1,7 +1,7 @@
 //! The moveset overrides.
 
 use crate::gamemaster::OverrideSet;
-use crate::pokemon::{Arena, Error, MoveSlot, Pokemon};
+use crate::pokemon::{Arena, Error, MoveSlot, Pokemon, select_move};
 
 /// `OverrideMoveset`: the override entry of the species from the first override set of this league and cup:
 /// the fast move, the charged moves by index (index 2 goes to the extra charged slot; a list shorter than 2
@@ -22,21 +22,21 @@ pub fn override_moveset(
     };
 
     if let Some(fast) = &entry.fast_move {
-        p.select_move(MoveSlot::Fast, fast, 0, false, arena)?;
+        select_move(p, MoveSlot::Fast, fast, 0, false, arena)?;
     }
     // An empty list clears slot 1; no list keeps the charged moves.
     if let Some(charged) = &entry.charged_moves {
         for (j, id) in charged.iter().enumerate() {
-            p.select_move(MoveSlot::Charged, id, j, false, arena)?;
+            select_move(p, MoveSlot::Charged, id, j, false, arena)?;
         }
         if charged.len() < 2 {
-            p.select_move(MoveSlot::Charged, "none", 1, false, arena)?;
+            select_move(p, MoveSlot::Charged, "none", 1, false, arena)?;
         }
     }
     if let Some(extra) = entry.extra_charged_moves.first()
-        && p.has_third_charged_move()
+        && p.data.has_third_charged_move()
     {
-        p.select_move(MoveSlot::ExtraCharged, extra, 2, false, arena)?;
+        select_move(p, MoveSlot::ExtraCharged, extra, 2, false, arena)?;
     }
     if let Some(w) = entry.weight {
         p.weight_modifier = w;

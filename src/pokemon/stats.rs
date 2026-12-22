@@ -1,9 +1,7 @@
 //! Stats, CP, stat stages, the setters and `Initialize`.
 
-use std::borrow::Cow;
-
-use super::{Arena, CPMS, Error, Ivs, Move, MoveSlot, NUM_CPMS, Pokemon, ShadowType};
-use crate::damage::{SHADOW_ATK, SHADOW_DEF, STAB, Type};
+use super::shadow::set_shadow;
+use super::{Arena, CPMS, Error, Ivs, NUM_CPMS, Pokemon, ShadowType};
 
 /// The CP before the floor: ((atk * sqrt(def)) * sqrt(hp)) * cpm^2 / 10, with the IVs added to the stats.
 pub(crate) fn cp_value(atk: f64, def: f64, hp: f64, ivs: Ivs, cpm: f64) -> f64 {
@@ -18,52 +16,22 @@ pub(crate) fn cp_formula(atk: f64, def: f64, hp: f64, ivs: Ivs, cpm: f64) -> i32
     cp_value(atk, def, hp, ivs, cpm).floor() as i32
 }
 
-impl<'gm> Pokemon<'gm> {
-    /// The STAB multiplier when the move type is one of the Pokemon's two types, else 1.
-    pub fn get_stab(&self, m: &Move) -> f64 {
-        if m.move_type() == self.types[0] || m.move_type() == self.types[1] {
-            STAB
-        } else {
-            1.0
-        }
-    }
-
-    /// The multiplier of an attack of type t against this Pokemon (1 for `Type::None`).
-    pub fn type_effectiveness(&self, t: Type) -> f64 {
-        t.index().map_or(1.0, |i| self.type_eff[i])
-    }
-
+impl Pokemon<'_> {
     /// The CP for a CP multiplier and IVs.
     pub fn calculate_cp(&self, cpm: f64, ivs: Ivs) -> i32 {
         let b = self.base_stats;
         cp_formula(b.atk, b.def, b.hp, ivs, cpm)
     }
 
-    /// The CP for the current CP multiplier and IVs.
-    pub fn calculate_current_cp(&self) -> i32 {
-        self.calculate_cp(self.cpm, self.ivs)
-    }
-
-    /// The multiplier of the attack (index 0) or defense (index 1) stage: (d+s)/d for a positive stage s, else
-    /// d/(d-s), with the divisor d of the gamemaster settings. `use_start` reads the start stages.
-    pub fn stat_buff_multiplier(&self, index: usize, use_start: bool) -> f64 {
-        let divisor = self.gm.settings.buff_divisor;
-        let stage = f64::from(if use_start {
-            self.start_stat_buffs[index]
-        } else {
-            self.stat_buffs[index]
-        });
-        if stage > 0.0 {
-            (divisor + stage) / divisor
-        } else {
-            divisor / (divisor - stage)
-        }
-    }
-
     /// The attack (index 0) or defense (index 1) with the stage multiplier and the shadow multiplier. The
     /// shadow multiplier scales the stage multiplier first: stat * (stage_mult * shadow_mult).
     pub fn effective_stat(&self, index: usize, use_start: bool) -> f64 {
-        let mut multiplier = self.stat_buff_multiplier(index, use_start);
+        let stage = if use_start {
+            self.start_stat_buffs[index]
+        } else {
+            self.stat_buffs[index]
+        };
+        let mut multiplier = stat_buff_multiplier(self.gm.settings.buff_divisor, stage);
         let shadow = self.shadow_type == ShadowType::Shadow;
         if index == 0 {
             if shadow {
@@ -103,103 +71,14 @@ impl<'gm> Pokemon<'gm> {
     /// It is PvPoke's initialize with a boolean argument: Mega level 4 gets the level cap 52.
     /// `initialize_at_cp` is initialize with the CP.
     pub fn initialize(&mut self, defaults: bool, arena: &Arena) -> Result<(), Error> {
-        self.initialize_with(defaults, true, arena)
+        initialize_with(self, defaults, true, arena)
     }
 
     /// `InitializeAtCP`: PvPoke's initialize(cp) with the battle's CP (Battle.setNewPokemon, setCP, setLevelCap
     /// and GameMaster.generateFilteredPokemonList): `initialize(true)`, but Mega level 4 gets the level cap 52
     /// only below CP 10000 (PvPoke fork a977965d).
     pub fn initialize_at_cp(&mut self, arena: &Arena) -> Result<(), Error> {
-        self.initialize_with(true, arena.cp < 10000, arena)
-    }
-
-    fn initialize_with(
-        &mut self,
-        defaults: bool,
-        mega_level_cap: bool,
-        arena: &Arena,
-    ) -> Result<(), Error> {
-        self.cp = self.calculate_current_cp();
-
-        if arena.level_cap <= self.base_level_cap && self.level_cap - arena.level_cap > 1.0 {
-            self.level_cap = arena.level_cap;
-        }
-        if self.mega_level == 4 && mega_level_cap {
-            self.base_level_cap = 52.0;
-            self.level_cap = 52.0;
-        }
-
-        let max_cp = arena.cp;
-        let is_default = self.level == 40.0 && self.ivs == Ivs::default() && !self.auto_level;
-        if (defaults && !self.is_custom) || (self.cp > max_cp && is_default) {
-            if max_cp == 10000 {
-                self.ivs = Ivs {
-                    atk: 15,
-                    def: 15,
-                    hp: 15,
-                };
-                self.set_level(self.level_cap);
-            } else {
-                let key = format!("cp{max_cp}");
-                let mut combination = self.data.default_ivs.get(&key);
-                if self.level_cap == 40.0
-                    && let Some(c40) = self.data.default_ivs.get(&format!("{key}l40"))
-                {
-                    combination = Some(c40);
-                }
-                match combination {
-                    Some(c) => {
-                        self.ivs = Ivs {
-                            atk: c.atk,
-                            def: c.def,
-                            hp: c.hp,
-                        };
-                        self.set_level(self.level_cap.min(c.level));
-                    }
-                    None => {
-                        self.ivs = Ivs {
-                            atk: 15,
-                            def: 15,
-                            hp: 15,
-                        };
-                        self.set_level(1.0);
-                    }
-                }
-            }
-        }
-
-        self.set_stats_from_cpm();
-
-        // Shedinja always has 10 HP.
-        if self.dex == 292 {
-            self.stats.hp = 10;
-        }
-
-        self.hp = self.stats.hp;
-        self.start_hp = self.hp;
-        self.cp = self.calculate_current_cp().max(10);
-
-        if self.has_tag("shadow") {
-            self.set_shadow(arena)?;
-        }
-
-        // Select default moves if none are selected.
-        if self.fast_move.is_none() {
-            self.fast_move = Some(self.fast_move_pool[0]);
-            let n = self.charged_move_pool.len().min(2);
-            self.charged_moves = super::ChargedSlots::of(&self.charged_move_pool[..n]);
-        }
-        self.reset_moves(arena);
-        Ok(())
-    }
-
-    /// The stats from the CP multiplier, the base stats and the IVs (at least 10 HP). The shadow multipliers
-    /// are not applied here (`effective_stat` applies them).
-    pub(super) fn set_stats_from_cpm(&mut self) {
-        let b = self.base_stats;
-        self.stats.atk = self.cpm * (b.atk + f64::from(self.ivs.atk));
-        self.stats.def = self.cpm * (b.def + f64::from(self.ivs.def));
-        self.stats.hp = ((self.cpm * (b.hp + f64::from(self.ivs.hp))).floor() as i32).max(10);
+        initialize_with(self, true, arena.cp < 10000, arena)
     }
 
     /// Sets the level and its CP multiplier, and raises the level cap to the level. A level off the
@@ -236,55 +115,105 @@ impl<'gm> Pokemon<'gm> {
     pub fn set_start_energy(&mut self, energy: i32) {
         self.start_energy = energy.min(100);
     }
+}
 
-    /// `SetShadowType`: shadow as `set_shadow`; normal and purified reset the multipliers and, when the name
-    /// contains " (Shadow)", strip it and remove FRUSTRATION from the charged pool (`remove_move`). The stats do
-    /// not change.
-    pub fn set_shadow_type(&mut self, t: ShadowType, arena: &Arena) -> Result<(), Error> {
-        if t == ShadowType::Shadow {
-            return self.set_shadow(arena);
-        }
-        self.shadow_type = t;
-        self.shadow_atk_mult = 1.0;
-        self.shadow_def_mult = 1.0;
-        if self.species_name.contains(" (Shadow)") {
-            self.species_name = Cow::Owned(self.species_name.replacen(" (Shadow)", "", 1));
-            self.refresh_special();
-            self.remove_move("FRUSTRATION");
-        }
-        Ok(())
+/// The multiplier of an attack or defense stage: (d+s)/d for a positive stage s, else d/(d-s), with the divisor d
+/// of the gamemaster settings.
+fn stat_buff_multiplier(divisor: f64, stage: i32) -> f64 {
+    let stage = f64::from(stage);
+    if stage > 0.0 {
+        (divisor + stage) / divisor
+    } else {
+        divisor / (divisor - stage)
+    }
+}
+
+/// `initialize`; `mega_level_cap` gives Mega level 4 the level cap 52.
+fn initialize_with(
+    p: &mut Pokemon,
+    defaults: bool,
+    mega_level_cap: bool,
+    arena: &Arena,
+) -> Result<(), Error> {
+    p.cp = p.calculate_cp(p.cpm, p.ivs);
+
+    if arena.level_cap <= p.base_level_cap && p.level_cap - arena.level_cap > 1.0 {
+        p.level_cap = arena.level_cap;
+    }
+    if p.mega_level == 4 && mega_level_cap {
+        p.base_level_cap = 52.0;
+        p.level_cap = 52.0;
     }
 
-    /// `RemoveMove`: the first move with this id leaves the charged pool; whether one did. A selected move stays
-    /// selected until the caller selects a replacement.
-    pub fn remove_move(&mut self, id: &str) -> bool {
-        match self
-            .charged_move_pool
-            .iter()
-            .position(|&m| self.mv(m).id() == id)
-        {
-            Some(i) => {
-                self.charged_move_pool.remove(i);
-                true
+    let max_cp = arena.cp;
+    let is_default = p.level == 40.0 && p.ivs == Ivs::default() && !p.auto_level;
+    if (defaults && !p.is_custom) || (p.cp > max_cp && is_default) {
+        if max_cp == 10000 {
+            p.ivs = Ivs {
+                atk: 15,
+                def: 15,
+                hp: 15,
+            };
+            p.set_level(p.level_cap);
+        } else {
+            let key = format!("cp{max_cp}");
+            let mut combination = p.data.default_ivs.get(&key);
+            if p.level_cap == 40.0
+                && let Some(c40) = p.data.default_ivs.get(&format!("{key}l40"))
+            {
+                combination = Some(c40);
             }
-            None => false,
+            match combination {
+                Some(c) => {
+                    p.ivs = Ivs {
+                        atk: c.atk,
+                        def: c.def,
+                        hp: c.hp,
+                    };
+                    p.set_level(p.level_cap.min(c.level));
+                }
+                None => {
+                    p.ivs = Ivs {
+                        atk: 15,
+                        def: 15,
+                        hp: 15,
+                    };
+                    p.set_level(1.0);
+                }
+            }
         }
     }
 
-    /// `SetShadowType(ShadowTypeShadow)`: the shadow multipliers and, unless the species name already contains
-    /// "Shadow", " (Shadow)" in the name and FRUSTRATION at the end of the charged pool (not selected). The
-    /// stats do not change; `effective_stat` applies the multipliers.
-    fn set_shadow(&mut self, arena: &Arena) -> Result<(), Error> {
-        self.shadow_type = ShadowType::Shadow;
-        self.shadow_atk_mult = SHADOW_ATK;
-        self.shadow_def_mult = SHADOW_DEF;
-        if !self.species_name.contains("Shadow") {
-            self.species_name = Cow::Owned(format!("{} (Shadow)", self.species_name));
-            self.refresh_special();
-            if !self.knows_move("FRUSTRATION") {
-                self.add_new_move("FRUSTRATION", MoveSlot::Charged, false, 0, arena)?;
-            }
-        }
-        Ok(())
+    set_stats_from_cpm(p);
+
+    // Shedinja always has 10 HP.
+    if p.dex == 292 {
+        p.stats.hp = 10;
     }
+
+    p.hp = p.stats.hp;
+    p.start_hp = p.hp;
+    p.cp = p.calculate_cp(p.cpm, p.ivs).max(10);
+
+    if p.data.has_tag("shadow") {
+        set_shadow(p, arena)?;
+    }
+
+    // Select default moves if none are selected.
+    if p.fast_move.is_none() {
+        p.fast_move = Some(p.fast_move_pool[0]);
+        let n = p.charged_move_pool.len().min(2);
+        p.charged_moves = super::ChargedSlots::of(&p.charged_move_pool[..n]);
+    }
+    p.reset_moves(arena);
+    Ok(())
+}
+
+/// The stats from the CP multiplier, the base stats and the IVs (at least 10 HP). The shadow multipliers
+/// are not applied here (`effective_stat` applies them).
+pub(super) fn set_stats_from_cpm(p: &mut Pokemon) {
+    let b = p.base_stats;
+    p.stats.atk = p.cpm * (b.atk + f64::from(p.ivs.atk));
+    p.stats.def = p.cpm * (b.def + f64::from(p.ivs.def));
+    p.stats.hp = ((p.cpm * (b.hp + f64::from(p.ivs.hp))).floor() as i32).max(10);
 }
