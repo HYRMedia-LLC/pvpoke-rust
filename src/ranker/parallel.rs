@@ -6,6 +6,7 @@ use std::thread;
 
 use super::rows::{Add, Cell, CellScratch, Cells, Commit, Ratings, Row, Shape, symmetric};
 use super::{Error, Setup};
+use crate::pokemon::Pokemon;
 
 /// Small cups cost less to run directly. Each worker has a copy of the
 /// roster, so limit the count for narrow matrices and many-core machines.
@@ -20,6 +21,15 @@ pub(super) fn workers(rows: usize, targets: usize) -> usize {
         .map_or(1, usize::from)
         .min(MAX_WORKERS)
         .min((targets / MIN_TARGETS_PER_WORKER).max(1))
+}
+
+/// Whether the matchups of p must be played in order. A form change can replace moves. The Aegislash and
+/// Zap Cannon rules of the move reset can also change move properties that survive the next reset.
+fn reset_changes_form_or_moves(p: &Pokemon) -> bool {
+    let has = |id| p.charged_moves.iter().flatten().any(|m| p.mv(m).id() == id);
+    p.form_change.is_some()
+        || p.special.is_aegislash_shield()
+        || (has("FOCUS_BLAST") && has("ZAP_CANNON"))
 }
 
 #[derive(Default)]
@@ -88,11 +98,7 @@ pub(super) fn play(
     commit: &mut Commit,
     workers: usize,
 ) -> Result<(), Error> {
-    let ordered: Vec<_> = cells
-        .list
-        .iter()
-        .map(|p| p.reset_changes_form_or_moves())
-        .collect();
+    let ordered: Vec<_> = cells.list.iter().map(reset_changes_form_or_moves).collect();
     let scenario = cells.scenario;
     thread::scope(|scope| {
         let mut readers = Vec::new();

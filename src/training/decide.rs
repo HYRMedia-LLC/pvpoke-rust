@@ -4,7 +4,7 @@
 use super::{
     Ai, Error, ScenarioKind, Strategy, Tactic, calculate_potential_damage, hp_ratio, round_half_up,
 };
-use crate::battle::{ActionKind, Battle, ChargedMove, Weighted, choose_option};
+use crate::battle::{ActionKind, Battle, ChargedMove, Weighted, choose_option, decide_action};
 use crate::pokemon::{MoveId, Pokemon};
 
 // The tunables of decide_switch.
@@ -349,7 +349,8 @@ impl Ai<'_> {
     ) -> Result<Option<ActionKind>, Error> {
         let (poke, opponent) = (b.slot(self.side), b.slot(1 - self.side));
         b.attach(pk, poke);
-        b.reset_moves(pk, poke);
+        let arena = b.arena(pk, poke);
+        pk[poke].reset_moves(&arena);
         if self.current.is_none() {
             return Err(Error::NoStrategy);
         }
@@ -434,9 +435,10 @@ impl Ai<'_> {
             }
         }
 
-        b.reset_moves(pk, poke);
+        let arena = b.arena(pk, poke);
+        pk[poke].reset_moves(&arena);
         if action.is_none() {
-            action = b.decide_action(pk, poke, opponent).map(|m| {
+            action = decide_action(b, pk, poke, opponent).map(|m| {
                 let slot = pk[poke]
                     .charged_moves
                     .iter()

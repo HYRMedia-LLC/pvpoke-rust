@@ -126,8 +126,14 @@ impl<'a> Ai<'a> {
         let neither_bait = self.run_scenario(b, pk, ScenarioKind::NeitherBait, poke, opponent)?;
         let no_bait = self.run_scenario(b, pk, ScenarioKind::NoBait, poke, opponent)?;
         let farm = self.run_scenario(b, pk, ScenarioKind::Farm, poke, opponent)?;
-        let overall_rating = (both_bait.average + neither_bait.average + no_bait.average) / 3.0;
-        let (both_avg, no_bait_avg, farm_avg) = (both_bait.average, no_bait.average, farm.average);
+        let m = Matchup {
+            poke,
+            opponent,
+            both_bait: both_bait.average,
+            no_bait: no_bait.average,
+            farm: farm.average,
+            overall: (both_bait.average + neither_bait.average + no_bait.average) / 3.0,
+        };
         self.scenarios = Some(Scenarios {
             both_bait,
             neither_bait,
@@ -135,178 +141,182 @@ impl<'a> Ai<'a> {
             farm,
         });
 
-        let (side, other) = (self.side, 1 - self.side);
         let mut options = Vec::with_capacity(5);
+        let mut add = |name, weight| options.push(Weighted { name, weight });
+        let player = &b.players()[self.side];
         let mut total_switch_weight = 0.0;
-
         if self.has(Strategy::SwitchBasic)
-            && b.players()[side].switch_timer == 0
-            && b.players()[side].remaining_pokemon(pk) > 1
+            && player.switch_timer == 0
+            && player.remaining_pokemon(pk) > 1
         {
-            let preserve = self.has(Strategy::PreserveSwitchAdvantage);
-            let threshold = if preserve && b.players()[other].remaining_pokemon(pk) > 1 {
-                SWITCH_THRESHOLD_PRESERVE
-            } else {
-                SWITCH_THRESHOLD_BASIC
-            };
-            let mut switch_weight = ((threshold - overall_rating) / 10.0).max(0.0).floor();
-            let mut can_counter_switch = false;
-
-            // Is the opponent switch locked and do I have a better Pokemon for it?
-            if b.players()[other].switch_timer > SWITCH_LOCK_TIME {
-                for n in 0..b.players()[side].team.len() {
-                    let p = b.players()[side].team[n];
-                    if pk[p].hp <= 0 || p == poke {
-                        continue;
-                    }
-                    let rating = self
-                        .run_scenario(b, pk, ScenarioKind::NoBait, p, opponent)?
-                        .average;
-                    if rating - 500.0 > (overall_rating.max(500.0) - 500.0) * COUNTER_SWITCH_FACTOR
-                    {
-                        switch_weight += round_half_up((rating - overall_rating) / 10.0);
-                        can_counter_switch = true;
-                    }
-                }
-            }
-
-            // Don't switch Pokemon when HP is low.
-            let (me, them) = (&b.players()[side], &b.players()[other]);
-            if preserve
-                && them.switch_timer - me.switch_timer < PRESERVE_SWITCH_TIMER_WINDOW
-                && hp_ratio(&pk[poke]) <= LOW_HP_RATIO
-                && them.remaining_pokemon(pk) > 1
-            {
-                switch_weight = 0.0;
-            }
-            options.push(Weighted {
-                name: Tactic::SwitchBasic,
-                weight: switch_weight,
-            });
-            total_switch_weight += switch_weight;
+            let (weight, can_counter_switch) = self.switch_weight(b, pk, &m)?;
+            add(Tactic::SwitchBasic, weight);
+            total_switch_weight += weight;
 
             // See if it's feasible to build up energy before switching.
             if self.has(Strategy::SwitchFarm) {
-                let o = &pk[opponent];
-                let fast = o.mv(o.fast_move.ok_or(Error::MissingMove)?);
-                let per_turn = |v: i32| f64::from(v) / (f64::from(fast.cooldown()) / 500.0);
-                // The opponent's fast attack deals this % damage per turn.
-                let percent_per_turn =
-                    (per_turn(fast.damage) / f64::from(pk[poke].stats.hp)) * 100.0;
-                let mut weight_factor = libm::pow(
-                    round_half_up((SWITCH_FARM_DPT_LIMIT - percent_per_turn).max(0.0)),
-                    2.0,
-                );
-                // Switch immediately if previously failed to switch before a Charged Move.
-                if self.previous == Some(Tactic::SwitchFarm) {
-                    weight_factor = 0.0;
-                }
-                if percent_per_turn > SWITCH_FARM_DPT_LIMIT {
-                    weight_factor = 0.0;
-                }
-                if per_turn(fast.energy_gain()) < SWITCH_FARM_DPT_LIMIT {
-                    weight_factor = 0.0;
-                }
-                if hp_ratio(&pk[poke]) < HALF_HP_RATIO && them.remaining_pokemon(pk) > 1 {
-                    weight_factor = SWITCH_FARM_LOW_FACTOR;
-                }
-                if can_counter_switch {
-                    weight_factor = SWITCH_FARM_LOW_FACTOR;
-                }
-                if hp_ratio(&pk[poke]) < LOW_HP_RATIO {
-                    weight_factor = 0.0;
-                }
-                total_switch_weight += switch_weight * weight_factor;
-                options.push(Weighted {
-                    name: Tactic::SwitchFarm,
-                    weight: (switch_weight * weight_factor).floor(),
-                });
+                let farm_weight =
+                    weight * self.switch_farm_factor(b, pk, &m, can_counter_switch)?;
+                total_switch_weight += farm_weight;
+                add(Tactic::SwitchFarm, farm_weight.floor());
             }
         }
 
         // If there's a decent chance this Pokemon really shouldn't switch out, add other actions.
         if total_switch_weight < SWITCH_WEIGHT_LIMIT {
-            options.push(Weighted {
-                name: Tactic::Default,
-                weight: 1.0,
-            });
-            let p = &pk[poke];
+            add(Tactic::Default, 1.0);
             if self.has(Strategy::BaitShields)
                 && pk[opponent].shields > 0
-                && p.charged_moves.len() > 1
+                && pk[poke].charged_moves.len() > 1
             {
-                let mut bait_weight = round_half_up((both_avg - no_bait_avg) / BAIT_SCALE).max(1.0);
-
-                // If this Pokemon's moves are very close in DPE, prefer the shorter energy move.
-                if both_avg >= 500.0 && p.charged_moves.len() == 2 {
-                    let m0 = p.charged_moves.get(0).ok_or(Error::MissingMove)?;
-                    let m1 = p.charged_moves.get(1).ok_or(Error::MissingMove)?;
-                    if (p.mv(m0).dpe - p.mv(m1).dpe).abs() <= BAIT_DPE_WINDOW {
-                        bait_weight += BAIT_DPE_BONUS;
-                    }
-                }
-                // If behind on shields, bait more.
-                if b.players()[side].shields < b.players()[other].shields {
-                    bait_weight += BAIT_SHIELD_BONUS;
-                }
-                // If this matchup is very bad, consider not baiting.
-                if overall_rating < BAD_MATCHUP_RATING {
-                    bait_weight = 1.0;
-                }
-                // For Skull Bash specifically, prefer not to bait.
-                let best = p.best_charged_move.ok_or(Error::MissingMove)?;
-                if p.mv(best).id() == "SKULL_BASH" && b.players()[side].remaining_pokemon(pk) > 1 {
-                    bait_weight = 0.0;
-                }
-                // If the Pokemon has very low health, don't bait.
-                if hp_ratio(p) < LOW_HP_RATIO && p.energy < LOW_HP_BAIT_ENERGY {
-                    bait_weight = 0.0;
-                }
-                options.push(Weighted {
-                    name: Tactic::BaitShields,
-                    weight: bait_weight,
-                });
-
-                // If this Pokemon's most powerful Charged Move doesn't threaten shields, be less likely to bait.
-                let mut biggest_damage = 0;
-                for m in p.charged_moves.iter() {
-                    biggest_damage = biggest_damage.max(p.mv(m.ok_or(Error::MissingMove)?).damage);
-                }
-                if f64::from(biggest_damage) < f64::from(p.hp) * BIGGEST_DAMAGE_HP_RATIO
-                    && p.boost_move().is_none()
-                {
-                    // biggest_damage >= 1: charged moves have power.
-                    let weight = (f64::from(p.hp) / f64::from(biggest_damage)).ceil();
-                    options.push(Weighted {
-                        name: Tactic::Default,
-                        weight,
-                    });
+                add(Tactic::BaitShields, self.bait_weight(b, pk, &m)?);
+                if let Some(weight) = harmless_weight(&pk[poke])? {
+                    add(Tactic::Default, weight);
                 }
             }
-
             if self.has(Strategy::FarmEnergy) {
-                let mut farm_weight = round_half_up((farm_avg - FARM_BASE) / FARM_SCALE);
-                // Let's farm if we'll win and the opponent is low on energy.
-                if pk[opponent].energy < FARM_LOW_ENERGY && farm_avg > FARM_WIN_RATING {
-                    farm_weight += FARM_WIN_BONUS;
-                }
-                // Don't farm against the last Pokemon.
-                if b.players()[other].remaining_pokemon(pk) < 2 {
-                    farm_weight = 0.0;
-                }
-                // Let's make very certain to farm if that looks like a winning strategy.
-                if self.has(Strategy::BadDecisionProtection)
-                    && farm_weight >= FARM_PROTECT_THRESHOLD
-                {
-                    farm_weight *= FARM_PROTECT_FACTOR;
-                }
-                options.push(Weighted {
-                    name: Tactic::Farm,
-                    weight: farm_weight,
-                });
+                add(Tactic::Farm, self.farm_weight(b, pk, &m));
             }
         }
         Ok(options)
+    }
+
+    /// The weight of a switch now, and whether a better Pokemon can counter an opponent that is switch locked.
+    fn switch_weight(
+        &mut self,
+        b: &mut Battle,
+        pk: &mut [Pokemon],
+        m: &Matchup,
+    ) -> Result<(f64, bool), Error> {
+        let (side, other) = (self.side, 1 - self.side);
+        let preserve = self.has(Strategy::PreserveSwitchAdvantage);
+        let threshold = if preserve && b.players()[other].remaining_pokemon(pk) > 1 {
+            SWITCH_THRESHOLD_PRESERVE
+        } else {
+            SWITCH_THRESHOLD_BASIC
+        };
+        let mut weight = ((threshold - m.overall) / 10.0).max(0.0).floor();
+        let mut can_counter_switch = false;
+
+        // Is the opponent switch locked and do I have a better Pokemon for it?
+        if b.players()[other].switch_timer > SWITCH_LOCK_TIME {
+            for n in 0..b.players()[side].team.len() {
+                let p = b.players()[side].team[n];
+                if pk[p].hp <= 0 || p == m.poke {
+                    continue;
+                }
+                let rating = self
+                    .run_scenario(b, pk, ScenarioKind::NoBait, p, m.opponent)?
+                    .average;
+                if rating - 500.0 > (m.overall.max(500.0) - 500.0) * COUNTER_SWITCH_FACTOR {
+                    weight += round_half_up((rating - m.overall) / 10.0);
+                    can_counter_switch = true;
+                }
+            }
+        }
+
+        // Don't switch Pokemon when HP is low.
+        let (me, them) = (&b.players()[side], &b.players()[other]);
+        if preserve
+            && them.switch_timer - me.switch_timer < PRESERVE_SWITCH_TIMER_WINDOW
+            && hp_ratio(&pk[m.poke]) <= LOW_HP_RATIO
+            && them.remaining_pokemon(pk) > 1
+        {
+            weight = 0.0;
+        }
+        Ok((weight, can_counter_switch))
+    }
+
+    /// The factor on the switch weight for farming energy before the switch.
+    fn switch_farm_factor(
+        &self,
+        b: &Battle,
+        pk: &[Pokemon],
+        m: &Matchup,
+        can_counter_switch: bool,
+    ) -> Result<f64, Error> {
+        let (p, o) = (&pk[m.poke], &pk[m.opponent]);
+        let fast = o.mv(o.fast_move.ok_or(Error::MissingMove)?);
+        let per_turn = |v: i32| f64::from(v) / (f64::from(fast.cooldown()) / 500.0);
+        // The opponent's fast attack deals this % damage per turn.
+        let percent_per_turn = (per_turn(fast.damage) / f64::from(p.stats.hp)) * 100.0;
+        let mut factor = libm::pow(
+            round_half_up((SWITCH_FARM_DPT_LIMIT - percent_per_turn).max(0.0)),
+            2.0,
+        );
+        // Switch immediately if previously failed to switch before a Charged Move.
+        if self.previous == Some(Tactic::SwitchFarm) {
+            factor = 0.0;
+        }
+        if percent_per_turn > SWITCH_FARM_DPT_LIMIT {
+            factor = 0.0;
+        }
+        if per_turn(fast.energy_gain()) < SWITCH_FARM_DPT_LIMIT {
+            factor = 0.0;
+        }
+        let them = &b.players()[1 - self.side];
+        if hp_ratio(p) < HALF_HP_RATIO && them.remaining_pokemon(pk) > 1 {
+            factor = SWITCH_FARM_LOW_FACTOR;
+        }
+        if can_counter_switch {
+            factor = SWITCH_FARM_LOW_FACTOR;
+        }
+        if hp_ratio(p) < LOW_HP_RATIO {
+            factor = 0.0;
+        }
+        Ok(factor)
+    }
+
+    /// The weight of baiting shields.
+    fn bait_weight(&self, b: &Battle, pk: &[Pokemon], m: &Matchup) -> Result<f64, Error> {
+        let p = &pk[m.poke];
+        let (me, them) = (&b.players()[self.side], &b.players()[1 - self.side]);
+        let mut weight = round_half_up((m.both_bait - m.no_bait) / BAIT_SCALE).max(1.0);
+
+        // If this Pokemon's moves are very close in DPE, prefer the shorter energy move.
+        if m.both_bait >= 500.0 && p.charged_moves.len() == 2 {
+            let m0 = p.charged_moves.get(0).ok_or(Error::MissingMove)?;
+            let m1 = p.charged_moves.get(1).ok_or(Error::MissingMove)?;
+            if (p.mv(m0).dpe - p.mv(m1).dpe).abs() <= BAIT_DPE_WINDOW {
+                weight += BAIT_DPE_BONUS;
+            }
+        }
+        // If behind on shields, bait more.
+        if me.shields < them.shields {
+            weight += BAIT_SHIELD_BONUS;
+        }
+        // If this matchup is very bad, consider not baiting.
+        if m.overall < BAD_MATCHUP_RATING {
+            weight = 1.0;
+        }
+        // For Skull Bash specifically, prefer not to bait.
+        let best = p.best_charged_move.ok_or(Error::MissingMove)?;
+        if p.mv(best).id() == "SKULL_BASH" && me.remaining_pokemon(pk) > 1 {
+            weight = 0.0;
+        }
+        // If the Pokemon has very low health, don't bait.
+        if hp_ratio(p) < LOW_HP_RATIO && p.energy < LOW_HP_BAIT_ENERGY {
+            weight = 0.0;
+        }
+        Ok(weight)
+    }
+
+    /// The weight of farming energy.
+    fn farm_weight(&self, b: &Battle, pk: &[Pokemon], m: &Matchup) -> f64 {
+        let mut weight = round_half_up((m.farm - FARM_BASE) / FARM_SCALE);
+        // Let's farm if we'll win and the opponent is low on energy.
+        if pk[m.opponent].energy < FARM_LOW_ENERGY && m.farm > FARM_WIN_RATING {
+            weight += FARM_WIN_BONUS;
+        }
+        // Don't farm against the last Pokemon.
+        if b.players()[1 - self.side].remaining_pokemon(pk) < 2 {
+            weight = 0.0;
+        }
+        // Let's make very certain to farm if that looks like a winning strategy.
+        if self.has(Strategy::BadDecisionProtection) && weight >= FARM_PROTECT_THRESHOLD {
+            weight *= FARM_PROTECT_FACTOR;
+        }
+        weight
     }
 
     /// `processStrategy`: the strategy becomes the current one and sets the bait and farm flags that it implies
@@ -329,6 +339,29 @@ impl<'a> Ai<'a> {
             Tactic::SwitchBasic => {}
         }
     }
+}
+
+/// The matchup that `matchup_options` weighs: the list Pokemon and the average ratings of the scenarios.
+struct Matchup {
+    poke: usize,
+    opponent: usize,
+    both_bait: f64,
+    no_bait: f64,
+    farm: f64,
+    /// The average without the farm scenario.
+    overall: f64,
+}
+
+/// The weight of not baiting when the most powerful charged move of p doesn't threaten shields.
+fn harmless_weight(p: &Pokemon) -> Result<Option<f64>, Error> {
+    let mut biggest_damage = 0;
+    for m in p.charged_moves.iter() {
+        biggest_damage = biggest_damage.max(p.mv(m.ok_or(Error::MissingMove)?).damage);
+    }
+    let harmless = f64::from(biggest_damage) < f64::from(p.hp) * BIGGEST_DAMAGE_HP_RATIO
+        && p.boost_move().is_none();
+    // biggest_damage >= 1: charged moves have power.
+    Ok(harmless.then(|| (f64::from(p.hp) / f64::from(biggest_damage)).ceil()))
 }
 
 /// `CalculatePotentialDamage`: the largest damage that one charged move of list Pokemon `attacker` deals to

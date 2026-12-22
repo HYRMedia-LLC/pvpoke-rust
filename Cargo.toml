@@ -13,3 +13,8 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [lints.rust]
 unsafe_code = "deny"
+
+# No god functions. The limits are in clippy.toml, and CI denies warnings.
+[lints.clippy]
+cognitive_complexity = "warn"
+too_many_lines = "warn"

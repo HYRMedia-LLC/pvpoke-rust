@@ -92,7 +92,7 @@ pub fn damage_by_stats(
         attack = fs.atk;
     }
     let mega = damage::mega_multiplier(
-        attacker.has_tag("mega") && m.is_mega_move(),
+        attacker.data.has_tag("mega") && m.is_mega_move(),
         attacker.mega_level,
     );
     if m.percent_max_hp {

@@ -3,8 +3,11 @@
 use std::borrow::Cow;
 
 use super::stats::cp_formula;
-use super::{Arena, Error, MoveSlot, Pokemon, cpm_by_level, cpm_index};
+use super::{
+    Arena, Error, MoveSlot, Pokemon, cpm_by_level, cpm_index, refresh_special, replace_move,
+};
 use crate::damage::effectiveness_table;
+use crate::gamemaster::{PokemonData, Trigger};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FormStats {
@@ -16,7 +19,7 @@ pub struct FormStats {
 
 impl<'gm> Pokemon<'gm> {
     pub fn form_stats(&self, form_id: &str, arena: &Arena) -> Option<FormStats> {
-        let new_form = self.form_data(form_id)?;
+        let new_form = form_data(self, form_id)?;
         let battle_cp = arena.cp;
         let mut new_level = self.level;
         if self.species_id != form_id {
@@ -45,26 +48,17 @@ impl<'gm> Pokemon<'gm> {
         }
     }
 
-    /// The attack of the Blade Form, which Aegislash in Shield Form uses for charged moves (its own attack when
-    /// the Blade Form has no stats at this CP).
-    pub(crate) fn blade_attack(&self, arena: &Arena) -> f64 {
-        match self.form_stats("aegislash_blade", arena) {
-            Some(fs) => fs.atk,
-            None => self.effective_stat(0, false),
-        }
-    }
-
     /// `ChangeForm`: switches the Pokemon to another form in battle. It takes the form's name, types (and type
     /// effectiveness), form change (when the form has one), and, when the base stats differ, the attack and
     /// defense of `form_stats` (HP, level, CPM and CP do not change). The form's native stat stages replace
     /// `native_stat_buffs` and are added to the stat stages. Morpeko and Aegislash then swap moves with
     /// `replace_move`, and the call ends with `reset_moves`.
     pub fn change_form(&mut self, id: &str, arena: &Arena) -> Result<(), Error> {
-        let form = self.form_data(id).ok_or(Error::UnknownForm)?;
+        let form = form_data(self, id).ok_or(Error::UnknownForm)?;
 
         self.species_name = Cow::Borrowed(&form.species_name);
         self.active_form_id = &form.species_id;
-        self.refresh_special();
+        refresh_special(self);
         self.types = form.types;
         self.type_eff = effectiveness_table(self.types);
 
@@ -113,11 +107,42 @@ impl<'gm> Pokemon<'gm> {
             _ => (MoveSlot::Fast, &[]),
         };
         for (old, new) in swaps {
-            self.replace_move(slot, old, new, arena)?;
+            replace_move(self, slot, old, new, arena)?;
         }
 
         self.reset_moves(arena);
         Ok(())
+    }
+}
+
+/// The gamemaster entry of a form id: the forms of the Pokemon first, then the gamemaster index.
+fn form_data<'gm>(p: &Pokemon<'gm>, id: &str) -> Option<&'gm PokemonData> {
+    match p.forms.iter().find(|d| d.species_id == id) {
+        Some(d) => Some(*d),
+        None => p.gm.pokemon_by_id(id),
+    }
+}
+
+/// The attack of the Blade Form, which Aegislash in Shield Form uses for charged moves (its own attack when
+/// the Blade Form has no stats at this CP).
+pub(super) fn blade_attack(p: &Pokemon, arena: &Arena) -> f64 {
+    match p.form_stats("aegislash_blade", arena) {
+        Some(fs) => fs.atk,
+        None => p.effective_stat(0, false),
+    }
+}
+
+/// The form in which a new simulated battle starts: the alternative form when the original form has a
+/// "battle_start" form change, else the original form.
+pub fn battle_start_form_id<'gm>(p: &Pokemon<'gm>) -> &'gm str {
+    let original = form_data(p, p.original_form_id);
+    match original.and_then(|d| d.form_change.as_ref()) {
+        Some(fc) if fc.trigger == Trigger::BattleStart => fc
+            .alternative_form_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .unwrap_or(p.original_form_id),
+        _ => p.original_form_id,
     }
 }
 

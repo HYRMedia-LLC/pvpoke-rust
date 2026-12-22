@@ -146,6 +146,11 @@ impl PokemonData {
         self.tags.iter().any(|t| t == tag)
     }
 
+    /// Whether the species has a third charged move slot (a Mega Evolution).
+    pub fn has_third_charged_move(&self) -> bool {
+        self.has_tag("mega")
+    }
+
     /// 0 without a family, 1 for a species that evolves and has no parent, 2 for one that evolves and has a
     /// parent, 3 for a final form with a parent.
     pub fn evolution_stage(&self) -> i32 {

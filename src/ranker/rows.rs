@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use super::{Error, MoveSelectMode};
 use crate::battle::{Battle, scenario_energy};
 use crate::gamemaster::Scenario;
-use crate::pokemon::{AlignedUse, MoveUsage, Pokemon};
+use crate::pokemon::{AlignedUse, MoveUsage, Pokemon, generate_move_usage_into};
 
 pub(super) type Add = AlignedUse;
 
@@ -141,8 +141,7 @@ pub(super) fn side_usage<'gm>(
 ) -> Result<(), Error> {
     let w = pk[o].weight_modifier;
     let arena = b.arena(pk, p);
-    pk[p]
-        .generate_move_usage_into(w, &arena, &mut s.usage[k])
+    generate_move_usage_into(&mut pk[p], w, &arena, &mut s.usage[k])
         .map_err(|e| Error::Pokemon(pk[p].species_id.clone(), e))?;
     s.no_extra[k] = !align(&pk[p], &s.usage[k], &mut s.aligned[k]);
     Ok(())

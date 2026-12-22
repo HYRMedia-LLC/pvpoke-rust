@@ -34,8 +34,9 @@ mod wouldshield;
 use std::fmt;
 
 pub use action::{Action, ActionKind, ChargedMove, Gulp};
+pub(crate) use logic::decide_action;
 pub use player::Player;
-pub use players::Venue;
+pub use players::{Venue, Venues};
 pub use policy::DecisionMethod;
 pub use random::{Mulberry32, Weighted, choose_option};
 pub use timeline::{BuffKind, EventKind, Timeline, TimelineEvent, Value};
@@ -185,11 +186,8 @@ pub struct Battle {
     pub decision_method: DecisionMethod,
     players: Vec<Player>,
 
-    /// Where each list Pokemon is attached; empty: every Pokemon reads this
-    /// battle.
-    venue: Vec<Venue>,
-    /// The slots of the scenario battle of each AI, for the Pokemon attached to it.
-    scenario_slots: [[Option<usize>; 2]; 2],
+    /// The battle that each list Pokemon is attached to.
+    pub venues: Venues,
 }
 
 impl Default for Battle {
@@ -249,14 +247,8 @@ impl Battle {
 
             players: Vec::new(),
 
-            venue: Vec::new(),
-            scenario_slots: [[None; 2]; 2],
+            venues: Venues::default(),
         }
-    }
-
-    /// The arena of the league, without an opponent.
-    fn league(&self) -> Arena {
-        Arena::new(self.cp, self.level_cap)
     }
 
     /// The arena that list Pokemon i reads now: the league, and as the
@@ -265,10 +257,8 @@ impl Battle {
     /// `generate_move_usage` after a battle. A Pokemon attached to a scenario
     /// battle of the AI reads the arena of that battle (`Venue`).
     pub fn arena(&self, pk: &[Pokemon], i: usize) -> Arena {
-        let (league, slots) = match self.venue.get(i) {
-            Some(&Venue::Scenario(s)) => (scenario_league(), self.scenario_slots[s]),
-            _ => (self.league(), self.slots),
-        };
+        let league = league_of(self, i);
+        let slots = self.venues.scenario_slots(i).unwrap_or(self.slots);
         match slots[if pk[i].index == 0 { 1 } else { 0 }] {
             None => league,
             Some(o) if o == i => league.against_itself(),
@@ -276,40 +266,24 @@ impl Battle {
         }
     }
 
-    /// The league of the arena of list Pokemon i (`arena` without the opponent).
-    fn league_of(&self, i: usize) -> Arena {
-        match self.venue.get(i) {
-            Some(Venue::Scenario(_)) => scenario_league(),
-            _ => self.league(),
-        }
-    }
-
     /// `DamageTo`: the damage of move m of list Pokemon a against list Pokemon d, at full charge. The
     /// league is the one of a's arena (an Aegislash charged move reads its CP).
     #[inline(always)]
     pub(crate) fn damage(&mut self, pk: &[Pokemon], a: usize, d: usize, m: MoveId) -> i32 {
-        pk[a].damage_to(m, &pk[d].defender(), &self.league_of(a))
+        pk[a].damage_to(m, &pk[d].defender(), &league_of(self, a))
     }
 
     /// `SetCP`: the CP limit; the Pokemon in the slots are initialized for it.
     pub fn set_cp(&mut self, pk: &mut [Pokemon], cp: i32) -> Result<(), Error> {
         self.cp = cp;
-        self.initialize_slots(pk)
+        initialize_slots(self, pk)
     }
 
     /// `SetLevelCap`: the level cap; the Pokemon in the slots are initialized again. A cup with a level cap
     /// sets it.
     pub fn set_level_cap(&mut self, pk: &mut [Pokemon], level_cap: f64) -> Result<(), Error> {
         self.level_cap = level_cap;
-        self.initialize_slots(pk)
-    }
-
-    fn initialize_slots(&mut self, pk: &mut [Pokemon]) -> Result<(), Error> {
-        for i in self.slots.into_iter().flatten() {
-            let arena = self.arena(pk, i);
-            pk[i].initialize_at_cp(&arena)?;
-        }
-        Ok(())
+        initialize_slots(self, pk)
     }
 
     /// Empties both slots (for a new list).
@@ -333,7 +307,7 @@ impl Battle {
         slot: usize,
     ) -> Result<(), Error> {
         pk[i].set_level_cap(self.level_cap);
-        pk[i].check_moves()?;
+        pokemon::check_moves(&pk[i])?;
         let arena = self.arena(pk, i);
         pk[i].reset_for_battle(&arena)?;
         pk[i].index = slot;
@@ -353,20 +327,7 @@ impl Battle {
         pk: &mut [Pokemon],
         obs: &mut O,
     ) -> Result<(), Error> {
-        self.run_simulation(pk, obs)
-    }
-
-    /// `NewAction`: a new action in the battle's pool; its index.
-    fn new_action(&mut self, kind: ActionKind, actor: usize, priority: i32) -> usize {
-        self.actions.push(Action {
-            kind,
-            actor,
-            turn: self.turns,
-            priority,
-            valid: false,
-            processed: false,
-        });
-        self.actions.len() - 1
+        simulated::run(self, pk, obs)
     }
 
     /// The turn number: 1 after the start, the next turn after a battle.
@@ -405,9 +366,22 @@ impl Battle {
     }
 }
 
-/// AI scenarios always use the default CP and level limits of a new battle.
-fn scenario_league() -> Arena {
-    Arena::new(NEW_CP, NEW_LEVEL_CAP)
+/// The arena of list Pokemon i without the opponent: the league of the battle, or CP 1500 and level cap 50 for a
+/// Pokemon attached to a scenario battle of the AI.
+#[inline(always)]
+fn league_of(b: &Battle, i: usize) -> Arena {
+    match b.venues.get(i) {
+        Venue::Scenario(_) => Arena::new(NEW_CP, NEW_LEVEL_CAP),
+        Venue::Live => Arena::new(b.cp, b.level_cap),
+    }
+}
+
+fn initialize_slots(b: &Battle, pk: &mut [Pokemon]) -> Result<(), Error> {
+    for i in b.slots.into_iter().flatten() {
+        let arena = b.arena(pk, i);
+        pk[i].initialize_at_cp(&arena)?;
+    }
+    Ok(())
 }
 
 /// The alternative form of a form change ("" when the data has none, which `change_form` refuses).
