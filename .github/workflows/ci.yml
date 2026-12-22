@@ -9,8 +9,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
+    name: Rust
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -27,3 +32,36 @@ jobs:
       - run: cargo doc --locked --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+
+  lint:
+    name: Scripts, workflows, crates and links
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: cargo-deny@0.22.3,shellcheck@0.12.0,shfmt@3.15.0,zizmor@1.33.1
+      - run: rustup toolchain install
+      - run: scripts/lint/shell.sh
+      - run: zizmor --persona=auditor --no-config .github
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+      - run: cargo deny --locked check
+      - uses: docker://lycheeverse/lychee:0.24.2@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d
+        with:
+          args: --offline --include-fragments --no-progress README.md docs .agents
+
+  # This job reads the live PvPoke repository, so it is not a required check.
+  sync:
+    name: Game master sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: .agents/skills/verify/verify-sync.sh
