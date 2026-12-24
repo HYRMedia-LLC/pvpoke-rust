@@ -140,6 +140,7 @@ fn fill_pools(p: &mut Pokemon, cp: i32) -> Result<(), Error> {
         p.fast_move_pool.push(m);
     }
     p.charged_move_pool = build_pool(p, &data.charged_moves, &legacy);
+    set_multi_attack_type(p);
     if p.charged_move_pool.is_empty() {
         // Safeguard for Pokemon with an empty charged move pool.
         let m = add_required(p, "STRUGGLE")?;
@@ -167,6 +168,17 @@ fn fill_pools(p: &mut Pokemon, cp: i32) -> Result<(), Error> {
         pool.sort_by(|&a, &b| p.moves[a.index()].id().cmp(p.moves[b.index()].id()));
     }
     Ok(())
+}
+
+/// Multi-Attack of the charged pool has the first type of the Pokemon (Silvally). The game master gives it as
+/// Normal. A custom Multi-Attack stays Normal, as in PvPoke.
+fn set_multi_attack_type(p: &mut Pokemon) {
+    for &id in &p.charged_move_pool {
+        let m = &mut p.moves[id.index()];
+        if m.id() == "MULTI_ATTACK" {
+            m.move_type = p.types[0];
+        }
+    }
 }
 
 /// The moves of the other form, kept outside the selectable pools. Form changes reuse them without allocating.
