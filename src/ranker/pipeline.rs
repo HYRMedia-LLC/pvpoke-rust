@@ -1,5 +1,7 @@
 //! Scenario and overall rankings for named and custom cups.
 
+use std::collections::HashSet;
+
 use super::output::RankEntry;
 use super::overall::{OVERALL_CATEGORIES, OverallResult, build_overall};
 use super::{CUSTOM_CUP, Config, Error, MoveSelectMode, RunOptions, RunResult, run};
@@ -44,15 +46,20 @@ pub fn build_overall_from<'gm>(
 /// `CustomConfig`: the custom cup (name `CUSTOM_CUP`) at cp on the default path of PvPoke's custom rankings
 /// page ("use default movesets"): force mode with `all`, the overall ranking of the "all" cup at cp, as the
 /// ranking data and as the low-performer list, and one override set of the cup: the entries of `own`, then one
-/// entry per entry of `all` with its moveset.
+/// entry per entry of the ranking data with its moveset.
+/// The "all" cup has no Megas. The ranking data also gets the entries of `mega`, the overall ranking of the
+/// "mega" cup at cp, for the species that `all` does not have. `None` leaves the page's own movesets: the
+/// ranker selects the moves of each Mega. The low-performer list stays `all`.
 pub fn custom_config(
     cup: Cup,
     cp: i32,
     all: Option<Vec<RankingEntry>>,
+    mega: Option<Vec<RankingEntry>>,
     own: Vec<OverrideEntry>,
 ) -> Config {
+    let ranking = all.clone().map(|all| add_missing(all, mega));
     let mut entries = own;
-    for e in all.iter().flatten() {
+    for e in ranking.iter().flatten() {
         let (fast, charged) = match e.moveset.split_first() {
             Some((f, rest)) => (
                 Some(f.clone()).filter(|f| !f.is_empty()),
@@ -72,7 +79,7 @@ pub fn custom_config(
         });
     }
     let mut cfg = Config::new(cp, cup);
-    cfg.ranking_data.clone_from(&all);
+    cfg.ranking_data = ranking;
     cfg.all_overall = all;
     cfg.overrides = vec![OverrideSet {
         league: cp,
@@ -80,6 +87,15 @@ pub fn custom_config(
         pokemon: entries,
     }];
     cfg
+}
+
+/// The entries of `all`, then the entries of `mega` for the species that `all` does not have.
+fn add_missing(mut all: Vec<RankingEntry>, mega: Option<Vec<RankingEntry>>) -> Vec<RankingEntry> {
+    let mut missing = mega.unwrap_or_default();
+    let known: HashSet<&str> = all.iter().map(|e| e.species_id.as_str()).collect();
+    missing.retain(|e| !known.contains(e.species_id.as_str()));
+    all.extend(missing);
+    all
 }
 
 /// The one scenario of PvPoke's custom rankings page: the auto run of its auto path ranks it.

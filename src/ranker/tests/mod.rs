@@ -1,5 +1,6 @@
 //! Tests of the scoring rules and overall formula.
 
+mod custom;
 mod lists;
 mod overall;
 

@@ -51,3 +51,7 @@ Call `ranker::run_observed` to receive the progress of a run or to cancel it.
 Set `RunOptions::matrix` to keep the matchup ratings in target order.
 For an overall ranking, supply all five scenarios and call `ranker::pipeline`.
 The required slugs are `leads`, `closers`, `switches`, `chargers`, and `attackers`.
+
+For a custom cup, call `ranker::custom_config` with the overall rankings of PvPoke's `all` and `mega` cups at the same CP.
+The `all` ranking has no Megas. The Megas get their movesets from the `mega` ranking, and all other Pokemon from the `all` ranking.
+PvPoke has no `mega` ranking at CP 500: give `None`.
