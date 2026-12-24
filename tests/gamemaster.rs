@@ -86,3 +86,40 @@ fn species_selection_precedes_move_selection_and_keeps_cup_order() {
         Err(Error::EmptyRanking)
     ));
 }
+
+#[test]
+fn multi_attack_has_the_first_type_of_its_pokemon() {
+    use pvpoke_rust::damage::Type;
+    use pvpoke_rust::pokemon::{Arena, MoveSlot, Pokemon, initialize_move, select_move};
+    use serde_json::{Value, json};
+
+    let mut data: Value =
+        serde_json::from_slice(include_bytes!("../data/gamemaster.json")).unwrap();
+    let moves = data["moves"].as_array_mut().unwrap();
+    moves.retain(|m| m["moveId"] != "MULTI_ATTACK");
+    moves.push(json!({
+        "moveId": "MULTI_ATTACK", "name": "Multi-Attack", "type": "normal", "power": 75,
+        "energy": 40, "energyGain": 0, "cooldown": 500, "turns": 1,
+    }));
+    for species in ["silvally_fire", "silvally_water"] {
+        let entry = data["pokemon"].as_array_mut().unwrap();
+        let entry = entry.iter_mut().find(|p| p["speciesId"] == species);
+        entry.unwrap()["chargedMoves"] = json!(["MULTI_ATTACK"]);
+    }
+    let gm = GameMaster::parse(&serde_json::to_vec(&data).unwrap(), Rules::PvPoke).unwrap();
+    let arena = Arena::new(1500, 50.0);
+    let multi_attack = |species: &str| {
+        let mut p = Pokemon::new(&gm, species, 0, &arena).unwrap();
+        p.initialize_at_cp(&arena).unwrap();
+        select_move(&mut p, MoveSlot::Charged, "MULTI_ATTACK", 0, false, &arena).unwrap();
+        let id = p.charged_moves.get(0).unwrap();
+        initialize_move(&mut p, id, &arena);
+        let m = &p.moves[id.index()];
+        (m.move_type(), m.damage)
+    };
+    // Power 75 with the same type attack bonus.
+    assert_eq!(multi_attack("silvally_fire"), (Type::Fire, 90));
+    assert_eq!(multi_attack("silvally_water"), (Type::Water, 90));
+    // PvPoke changes only the moves of the species. A custom Multi-Attack stays Normal.
+    assert_eq!(multi_attack("charizard"), (Type::Normal, 75));
+}

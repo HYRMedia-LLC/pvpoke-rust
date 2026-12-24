@@ -86,6 +86,8 @@ pub(crate) enum RawUsage {
 #[derive(Clone, Debug)]
 pub struct Move<'gm> {
     pub template: &'gm MoveTemplate,
+    /// The type of the template, or the type that the species gives the move (Multi-Attack).
+    pub(super) move_type: Type,
     /// A charged move (else a fast move).
     pub charged: bool,
     /// Deals a percentage of the defender's maximum HP.
@@ -130,6 +132,7 @@ impl<'gm> Move<'gm> {
         let (energy_pow4, gain_pow4) = super::usage::template_powers(t);
         Move {
             template: t,
+            move_type: t.move_type,
             charged: t.category == MoveCategory::Charged,
             percent_max_hp: t.damage_method == DamageMethod::PercentMaxHp,
             buffs: t.buffs,
@@ -168,7 +171,7 @@ impl<'gm> Move<'gm> {
     }
 
     pub fn move_type(&self) -> Type {
-        self.template.move_type
+        self.move_type
     }
 
     pub fn power(&self) -> i32 {

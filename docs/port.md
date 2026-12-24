@@ -15,6 +15,7 @@ See the [original project](https://github.com/pvpoke/pvpoke) and its [MIT notice
 
 The original port used [this JavaScript revision](https://github.com/pvpoke/pvpoke/tree/a977965d47354ab67c060e4c5941a56e5d13c4f6/src/js) for comparison.
 The roster also uses the [updated rules for duplicate entries](https://github.com/pvpoke/pvpoke/blob/e19c05632673bfa9b5f4ea6e4516fb76e1c5297e/src/js/GameMaster.js#L1234-L1240).
+Multi-Attack has the [first type of its Pokémon](https://github.com/pvpoke/pvpoke/blob/0af1aa7832c1ac5b26343037ade2a4fbe7194fbb/src/js/pokemon/Pokemon.js#L219-L222).
 The [game master](../data/gamemaster.json) has a separate [source commit and Git blob ID](../data/SOURCE.json).
 The [sync workflow](build.md#update-the-game-master) updates only these two data files.
 
