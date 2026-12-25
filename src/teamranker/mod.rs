@@ -190,7 +190,7 @@ pub fn apply_settings_to_pokemon(s: &Settings, p: &mut Pokemon) -> Result<(), Er
     let def = Settings::default();
 
     p.bait_shields = s.bait;
-    p.start_hp = (s.start_hp * f64::from(p.stats.hp)).floor() as i32;
+    p.start_hp = pokemon::start_hp_at(p, s.start_hp);
     p.start_energy = start_energy;
     p.start_cooldown = s.start_cooldown;
     p.optimize_move_timing = s.optimize_move_timing;

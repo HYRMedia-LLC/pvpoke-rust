@@ -1,12 +1,12 @@
 //! The IV combinations of a species under a CP cap and `MaximizeStat`.
 
-use std::cmp::Ordering;
 use std::ops::RangeInclusive;
 
 use super::cpm::{CPMS, NUM_CPMS};
 use super::stats::set_stats_from_cpm;
 use super::{Arena, Ivs, Pokemon, ShadowType};
 use crate::gamemaster::Stats;
+use crate::order::cmp_f64;
 
 /// The stat that orders the IV combinations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,10 +52,18 @@ pub enum IvOrder {
     Ascending,
 }
 
-/// `GenerateIVCombinations`: every IV combination (HP, then defense, then attack IV, from 15 down to the IV
-/// floor) at the highest level that fits the arena CP and this Pokemon's level cap, sorted by `sort` (a
-/// stable sort, so ties keep that order) and cut to `count`. A combination is dropped when one of its
-/// `filters` stats is below the value. `iv_floor` 0 keeps the floor of the species.
+/// The IV spreads from 15 down to `floor` in PvPoke's order: HP, then defense, then attack. Spreads with equal
+/// stats keep this order in a ranking, so the first one is the rank 1 spread.
+pub fn iv_spreads(floor: i32) -> impl Iterator<Item = Ivs> {
+    let down = move || (floor..=15).rev();
+    down()
+        .flat_map(move |hp| down().flat_map(move |def| down().map(move |atk| Ivs { atk, def, hp })))
+}
+
+/// `GenerateIVCombinations`: every IV combination (`iv_spreads` from the IV floor) at the highest level that fits
+/// the arena CP and this Pokemon's level cap, sorted by `sort` (a stable sort, so ties keep that order) and cut to
+/// `count`. A combination is dropped when one of its `filters` stats is below the value. `iv_floor` (0 to 15) 0
+/// keeps the floor of the species.
 ///
 /// The IV floor: 1 for legendaries and ultra beasts (not wild legendaries), 6 for their shadow forms, then
 /// `iv_floor` when given, 10 for untradeable Pokemon, 2 when RETURN is selected. With `count` 1 a
@@ -69,51 +77,53 @@ pub fn generate_iv_combinations(
     filters: &[(IvStat, f64)],
     iv_floor: i32,
 ) -> Vec<IvCombination> {
-    let mut best = match order {
-        IvOrder::Descending => f64::NEG_INFINITY,
-        IvOrder::Ascending => f64::INFINITY,
-    };
     let Some(levels) = level_indexes(p, arena.cp) else {
         return Vec::new();
     };
-    let floor = lowest_iv(p, iv_floor);
+    // Best first.
+    let cmp = |a: f64, b: f64| match order {
+        IvOrder::Descending => cmp_f64(b, a),
+        IvOrder::Ascending => cmp_f64(a, b),
+    };
+    let base = p.base_stats;
+    let roots = |stat: f64| std::array::from_fn::<f64, 16, _>(|iv| (stat + iv as f64).sqrt());
+    let (def, hp) = (roots(base.def), roots(base.hp));
+    // A lower IV fits at the same level or a higher one, so a search starts at the level of the spread before it: one
+    // attack IV higher, or at attack 15 one defense IV higher.
+    let (mut start, mut row_start) = (*levels.start(), *levels.start());
+    let mut best = None;
     let mut out = Vec::with_capacity(if count == 1 { 16 } else { 4096 });
-    for hp in (floor..=15).rev() {
-        for def in (floor..=15).rev() {
-            for atk in (floor..=15).rev() {
-                let ivs = Ivs { atk, def, hp };
-                let Some(c) = highest_level(p.base_stats, ivs, &levels, arena.cp) else {
-                    continue;
-                };
-                let mut valid = true;
-                if count == 1 {
-                    let v = c.stat(sort);
-                    valid = match order {
-                        IvOrder::Descending => v >= best,
-                        IvOrder::Ascending => v <= best,
-                    };
-                    if valid {
-                        best = v;
-                    }
-                }
-                if valid && !filters.iter().any(|&(s, v)| c.stat(s) < v) {
-                    out.push(c);
-                }
+    for ivs in iv_spreads(lowest_iv(p, iv_floor).max(0)) {
+        if ivs.atk == 15 {
+            start = if ivs.def == 15 {
+                *levels.start()
+            } else {
+                row_start
+            };
+        }
+        let factor = (base.atk + f64::from(ivs.atk)) * def[ivs.def as usize] * hp[ivs.hp as usize];
+        let Some((index, cp)) = fit(factor, start..=*levels.end(), arena.cp) else {
+            continue;
+        };
+        start = start.max(index);
+        if ivs.atk == 15 {
+            row_start = start;
+        }
+        let c = combination(base, ivs, index, cp);
+        let v = c.stat(sort);
+        if count == 1 {
+            if best.is_some_and(|b| cmp(v, b).is_gt()) {
+                continue;
             }
+            best = Some(v);
+        }
+        if !filters.iter().any(|&(s, v)| c.stat(s) < v) {
+            out.push((v, c));
         }
     }
-    out.sort_by(|a, b| {
-        let o = b
-            .stat(sort)
-            .partial_cmp(&a.stat(sort))
-            .unwrap_or(Ordering::Equal);
-        match order {
-            IvOrder::Descending => o,
-            IvOrder::Ascending => o.reverse(),
-        }
-    });
+    out.sort_by(|a, b| cmp(a.0, b.0));
     out.truncate(count);
-    out
+    out.into_iter().map(|(_, c)| c).collect()
 }
 
 /// The IV floor of `generate_iv_combinations`.
@@ -150,34 +160,40 @@ fn level_indexes(p: &Pokemon, target_cp: i32) -> Option<RangeInclusive<usize>> {
     Some(lo..=max_index as usize)
 }
 
-/// The combination of these IVs at the highest level that fits the CP, `None` when no level fits.
-fn highest_level(
+/// The combination of these IVs at the highest level of `levels` that fits the CP, `None` when no level fits.
+/// `levels` holds indexes of `CPMS` (`level_index`). A level whose CP is the limit ends the search, as in PvPoke.
+pub fn highest_level(
     base: Stats,
     ivs: Ivs,
-    levels: &RangeInclusive<usize>,
+    levels: RangeInclusive<usize>,
     target_cp: i32,
 ) -> Option<IvCombination> {
-    let sh = (base.hp + f64::from(ivs.hp)).sqrt();
-    let sd = (base.def + f64::from(ivs.def)).sqrt();
-    let partial = (base.atk + f64::from(ivs.atk)) * sd * sh;
-    let cp_at = |cpm: f64| (partial * (cpm * cpm) / 10.0).floor() as i32;
-    // The first index with cp >= target_cp (or the last one if all < target_cp), matching the original linear scan
-    // in O(log N) via binary search.
-    let rel = CPMS[levels.clone()].partition_point(|&cpm| cp_at(cpm) < target_cp);
-    let mut index = (levels.start() + rel).min(*levels.end());
-    let mut cp = cp_at(CPMS[index]);
+    let root = |stat: f64, iv: i32| (stat + f64::from(iv)).sqrt();
+    let factor = (base.atk + f64::from(ivs.atk)) * root(base.def, ivs.def) * root(base.hp, ivs.hp);
+    let (index, cp) = fit(factor, levels, target_cp)?;
+    Some(combination(base, ivs, index, cp))
+}
+
+/// The index of the highest level of `levels` that fits the CP, with its CP. `factor` is the CP formula without the
+/// multiplier.
+fn fit(factor: f64, levels: RangeInclusive<usize>, target_cp: i32) -> Option<(usize, i32)> {
+    let cp_at = |index: usize| (factor * (CPMS[index] * CPMS[index]) / 10.0).floor() as i32;
+    let end = *levels.end();
+    let mut index = { levels }.find(|&i| cp_at(i) >= target_cp || i == end)?;
+    let mut cp = cp_at(index);
     if cp > target_cp {
         index = index.checked_sub(1)?;
-        cp = cp_at(CPMS[index]);
+        cp = cp_at(index);
     }
-    if cp > target_cp {
-        return None;
-    }
+    (cp <= target_cp).then_some((index, cp))
+}
+
+fn combination(base: Stats, ivs: Ivs, index: usize, cp: i32) -> IvCombination {
     let cpm = CPMS[index];
     let atk = cpm * (base.atk + f64::from(ivs.atk));
     let def = cpm * (base.def + f64::from(ivs.def));
     let hp = (cpm * (base.hp + f64::from(ivs.hp))).floor();
-    Some(IvCombination {
+    IvCombination {
         level: 1.0 + index as f64 / 2.0,
         ivs,
         atk,
@@ -185,7 +201,7 @@ fn highest_level(
         hp: hp as i32,
         overall: hp * atk * def,
         cp,
-    })
+    }
 }
 
 /// `MaximizeStat`: the IVs and level of the best combination for `sort` under the arena CP and the level

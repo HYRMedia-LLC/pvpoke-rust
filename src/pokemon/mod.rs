@@ -32,7 +32,10 @@ pub use cpm::{CPMS, NUM_CPMS, cpm_by_level, cpm_index, level_index};
 pub use damage::initialize_move;
 pub use damage_table::DamageTable;
 pub use forms::{FormStats, battle_form_step, battle_start_form_id, scaled_battle_form};
-pub use ivs::{IvCombination, IvOrder, IvStat, generate_iv_combinations, maximize_stat};
+pub use ivs::{
+    IvCombination, IvOrder, IvStat, generate_iv_combinations, highest_level, iv_spreads,
+    maximize_stat,
+};
 pub use moves::{BuffTarget, Move, MoveId, MoveTags};
 pub use new::legacy_moves;
 pub(crate) use reset::reset_for_battle_cached;
@@ -43,6 +46,7 @@ pub use select::{
 pub use shadow::set_shadow_type;
 pub use slots::{ActiveMoves, ChargedSlots};
 use special::Special;
+pub use stats::{cp_at, set_start_hp_fraction, start_hp_at, stats_at};
 pub(crate) use usage::{AlignedUse, generate_aligned_usage, has_unique_pool_ids};
 pub use usage::{
     MoveUsage, MoveUse, calculate_cycle_dpt, generate_move_usage, generate_move_usage_into,

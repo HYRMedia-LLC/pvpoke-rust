@@ -1,26 +1,47 @@
 //! Stats, CP, stat stages, the setters and `Initialize`.
 
 use super::shadow::set_shadow;
-use super::{Arena, CPMS, Error, Ivs, NUM_CPMS, Pokemon, ShadowType, stats_changed};
+use super::{Arena, CPMS, Error, Ivs, NUM_CPMS, Pokemon, ShadowType, Stats, stats_changed};
+use crate::gamemaster;
 
 /// The CP before the floor: ((atk * sqrt(def)) * sqrt(hp)) * cpm^2 / 10, with the IVs added to the stats.
-pub(crate) fn cp_value(atk: f64, def: f64, hp: f64, ivs: Ivs, cpm: f64) -> f64 {
-    let a = atk + f64::from(ivs.atk);
-    let sd = (def + f64::from(ivs.def)).sqrt();
-    let sh = (hp + f64::from(ivs.hp)).sqrt();
+pub(crate) fn cp_value(base: gamemaster::Stats, ivs: Ivs, cpm: f64) -> f64 {
+    let a = base.atk + f64::from(ivs.atk);
+    let sd = (base.def + f64::from(ivs.def)).sqrt();
+    let sh = (base.hp + f64::from(ivs.hp)).sqrt();
     a * sd * sh * (cpm * cpm) / 10.0
 }
 
-/// `floor(cp_value)`.
-pub(crate) fn cp_formula(atk: f64, def: f64, hp: f64, ivs: Ivs, cpm: f64) -> i32 {
-    cp_value(atk, def, hp, ivs, cpm).floor() as i32
+/// The CP of base stats and IVs at a CP multiplier, without the minimum of 10 that the game shows.
+pub fn cp_at(base: gamemaster::Stats, ivs: Ivs, cpm: f64) -> i32 {
+    cp_value(base, ivs, cpm).floor() as i32
+}
+
+/// The stats of base stats and IVs at a CP multiplier (at least 10 HP). The shadow multipliers are not applied.
+/// Shedinja always has 10 HP: the caller sets it.
+pub fn stats_at(base: gamemaster::Stats, ivs: Ivs, cpm: f64) -> Stats {
+    Stats {
+        atk: cpm * (base.atk + f64::from(ivs.atk)),
+        def: cpm * (base.def + f64::from(ivs.def)),
+        hp: ((cpm * (base.hp + f64::from(ivs.hp))).floor() as i32).max(10),
+    }
+}
+
+/// The HP at a fraction (0 to 1) of the maximum HP of p, rounded down. PvPoke's team settings keep a result of 0.
+pub fn start_hp_at(p: &Pokemon, fraction: f64) -> i32 {
+    (fraction * f64::from(p.stats.hp)).floor() as i32
+}
+
+/// Sets the HP that p starts a battle with to a fraction (0 to 1) of its maximum HP, at least 1.
+/// `Pokemon::set_start_hp` reads 0 as full HP.
+pub fn set_start_hp_fraction(p: &mut Pokemon, fraction: f64) {
+    p.set_start_hp(start_hp_at(p, fraction).max(1));
 }
 
 impl Pokemon<'_> {
     /// The CP for a CP multiplier and IVs.
     pub fn calculate_cp(&self, cpm: f64, ivs: Ivs) -> i32 {
-        let b = self.base_stats;
-        cp_formula(b.atk, b.def, b.hp, ivs, cpm)
+        cp_at(self.base_stats, ivs, cpm)
     }
 
     /// The attack (index 0) or defense (index 1) with the stage multiplier and the shadow multiplier. The
@@ -210,12 +231,8 @@ fn initialize_with(
     Ok(())
 }
 
-/// The stats from the CP multiplier, the base stats and the IVs (at least 10 HP). The shadow multipliers
-/// are not applied here (`effective_stat` applies them).
+/// `stats_at` on the Pokemon (`effective_stat` applies the shadow multipliers).
 pub(super) fn set_stats_from_cpm(p: &mut Pokemon) {
     stats_changed(p);
-    let b = p.base_stats;
-    p.stats.atk = p.cpm * (b.atk + f64::from(p.ivs.atk));
-    p.stats.def = p.cpm * (b.def + f64::from(p.ivs.def));
-    p.stats.hp = ((p.cpm * (b.hp + f64::from(p.ivs.hp))).floor() as i32).max(10);
+    p.stats = stats_at(p.base_stats, p.ivs, p.cpm);
 }
