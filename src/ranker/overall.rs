@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::Error;
 use super::output::{MatchupOut, MovesOut, Moveset, RankEntry};
@@ -50,7 +50,7 @@ pub struct OverallEntry<'gm> {
 }
 
 /// The stats of a row: the stat product, attack and defense with one decimal, and HP.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
 pub struct OverallStats {
     pub product: i32,
     pub atk: f64,

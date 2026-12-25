@@ -6,6 +6,7 @@ mod moves;
 mod names;
 mod types;
 
+pub(crate) use decode::MoveIdValue;
 pub use files::{group, overrides, rankings, strip_bom};
 pub use names::{
     CUSTOM_CUP, DEFAULT_LEVEL_CAP, LEAGUES, LEVEL_CAPS, RANKING_CATEGORIES, base_id, override_path,

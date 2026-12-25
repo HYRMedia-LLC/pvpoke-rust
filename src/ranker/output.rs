@@ -1,8 +1,10 @@
 //! Ranking entries and their JSON encoding.
 
 use serde::ser::SerializeSeq;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use super::overall::OverallStats;
+use crate::gamemaster::{self, MoveIdValue, strip_bom};
 use crate::pokemon::MoveUse;
 
 /// One entry of a scenario ranking file.
@@ -23,7 +25,7 @@ pub struct RankEntry<'gm> {
 }
 
 /// One key matchup or counter. `op_rating` is set on the key matchups that the counter search did not look at.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatchupOut {
     pub opponent: String,
@@ -47,7 +49,7 @@ pub struct MovesOut<'gm> {
 /// The moveset of a ranked Pokemon: fast move, charged moves ("none" for an empty second slot) and the extra
 /// charged move. `fast_array` is set when an override gives the fast move as a one-element array; the file
 /// then repeats it as an array.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Moveset {
     pub ids: Vec<String>,
     pub fast_array: bool,
@@ -65,6 +67,37 @@ impl Serialize for Moveset {
         }
         seq.end()
     }
+}
+
+impl<'de> Deserialize<'de> for Moveset {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let ids = Vec::<MoveIdValue>::deserialize(d)?;
+        Ok(Moveset {
+            fast_array: ids.first().is_some_and(MoveIdValue::is_array),
+            ids: ids.into_iter().map(MoveIdValue::into_id).collect(),
+        })
+    }
+}
+
+/// A row of a ranking file of any category, as `RankEntry` and `OverallEntry` write it, without the move usage.
+/// A field that the file does not have is empty. `gamemaster::rankings` reads the usage for a ranking run.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RankingRow {
+    pub species_id: String,
+    pub species_name: String,
+    pub rating: i32,
+    pub matchups: Vec<MatchupOut>,
+    pub counters: Vec<MatchupOut>,
+    pub moveset: Moveset,
+    pub score: Option<f64>,
+    pub scores: Vec<Option<f64>>,
+    pub stats: Option<OverallStats>,
+}
+
+/// The rows of a ranking file, in file order.
+pub fn ranking_rows(b: &[u8]) -> Result<Vec<RankingRow>, gamemaster::Error> {
+    Ok(serde_json::from_slice(strip_bom(b))?)
 }
 
 /// The rating matrix of one scenario: `ratings[i][j]` is the rating of `rows[i]` (the ranked Pokemon, in list

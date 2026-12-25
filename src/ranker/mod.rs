@@ -21,7 +21,9 @@ mod tests;
 use std::fmt;
 use std::num::NonZeroUsize;
 
-pub use output::{MatchupOut, Matrix, MovesOut, Moveset, RankEntry, encode};
+pub use output::{
+    MatchupOut, Matrix, MovesOut, Moveset, RankEntry, RankingRow, encode, ranking_rows,
+};
 pub use overall::{OVERALL_CATEGORIES, OverallEntry, OverallResult, OverallStats, build_overall};
 pub use pipeline::{
     Read, auto_config, build_overall_from, custom_auto_config, custom_config, overall_file,

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 use super::decode::{flag, move_id_list};
@@ -341,38 +341,72 @@ pub struct GroupEntry {
 
 /// One `{moveId, uses}` item of a ranking entry. The files write null uses for moves whose usage has no value
 /// (Cramorant, Aegislash shield, ...).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveUse {
     pub move_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub uses: Option<f64>,
 }
 
 /// The `moves` object of a ranking entry.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct MoveUsageBlock {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub fast_moves: Vec<MoveUse>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub charged_moves: Vec<MoveUse>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_charged_moves: Vec<MoveUse>,
 }
 
 /// The input side of a `rankings-<cp>.json` entry. A moveset value can be a one-element array (an override
 /// fast move written as given).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RankingEntry {
     pub species_id: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub species_name: String,
-    #[serde(default)]
+    #[serde(default, serialize_with = "js_number")]
     pub score: f64,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub scores: Vec<f64>,
     #[serde(default, deserialize_with = "move_id_list")]
     pub moveset: Vec<String>,
     #[serde(default)]
     pub moves: MoveUsageBlock,
+}
+
+impl RankingEntry {
+    /// Keeps only what a ranking run reads: the score, the moveset and the ids of the moves that the Pokemon gets.
+    /// `ranker::encode` writes the trimmed entries as a smaller ranking file for `rankings`.
+    pub fn trim(&mut self) {
+        self.species_name.clear();
+        self.scores.clear();
+        let m = &mut self.moves;
+        for (list, kept) in [
+            (&mut m.fast_moves, 1),
+            (&mut m.charged_moves, 2),
+            (&mut m.extra_charged_moves, 1),
+        ] {
+            list.truncate(kept);
+            for u in list {
+                u.uses = None;
+            }
+        }
+    }
+}
+
+/// A number as JSON.stringify writes it: a whole number has no decimal point.
+fn js_number<S: Serializer>(n: &f64, s: S) -> Result<S::Ok, S::Error> {
+    let whole = *n as i64;
+    if whole as f64 == *n {
+        s.serialize_i64(whole)
+    } else {
+        s.serialize_f64(*n)
+    }
 }
 
 /// The derived, immutable form of a gamemaster move (`build_move_template`); a battle copies it into its own
