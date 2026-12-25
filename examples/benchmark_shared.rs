@@ -1,5 +1,5 @@
 //! Measure the shared rules that the ranker and other programs call: the IV combinations, the Pokemon list of a
-//! cup, the movesets of a custom cup and the overall ranking.
+//! cup, the movesets of a custom cup, the overall ranking and the check of a team against a point budget.
 //! Run with `cargo run --locked --release --example benchmark_shared`. It writes JSON with the median milliseconds.
 
 use std::hint::black_box;
@@ -11,8 +11,11 @@ use pvpoke_rust::ranker::{
     self, CUSTOM_CUP, MovesOut, Moveset, RankEntry, build_overall, custom_config,
 };
 use pvpoke_rust::roster::{ListOptions, filtered_list};
+use pvpoke_rust::teamrules::{Entry, parse_json};
 
 const LEVEL_CAP: f64 = 50.0;
+/// The team checks of one sample.
+const CHECKS: usize = 200_000;
 
 /// Prints the median time of `samples` calls of `f`, which gives a count that must be `want`.
 fn measure(name: &str, samples: usize, want: usize, mut f: impl FnMut() -> usize) -> String {
@@ -79,6 +82,28 @@ fn ranking(rows: &[RankEntry]) -> Result<Vec<RankingEntry>, Box<dyn std::error::
     Ok(rankings(&serde_json::to_vec(&entries)?)?)
 }
 
+/// Checks the sixth pick of a team against a point budget.
+fn team_rule_checks() -> Result<String, Box<dyn std::error::Error>> {
+    let cup = br#"{"tierRules":{"max":11,"floor":1,"tiers":[]}}"#;
+    let rules = parse_json("points", cup)?;
+    let entry = |i: usize| Entry {
+        id: format!("species{i}"),
+        group: format!("dex:{i}"),
+        cost: 1.0,
+        ..Entry::default()
+    };
+    let team: Vec<Entry> = (0..5).map(entry).collect();
+    let pick = entry(5);
+    let checks = || {
+        let joins = |_: &usize| {
+            let why = black_box(&rules).check(black_box(&team), &pick, 6);
+            why.is_none()
+        };
+        (0..CHECKS).filter(joins).count()
+    };
+    Ok(measure("team_rule_checks", 21, CHECKS, checks))
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"), Rules::PvPoke)?;
     let arena = Arena::new(1500, LEVEL_CAP);
@@ -121,6 +146,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     out.push(measure("overall_with_overrides", 21, rows.len(), overall));
 
+    out.push(team_rule_checks()?);
     println!("{{\"benchmarks\": {{{}}}}}", out.join(", "));
     Ok(())
 }

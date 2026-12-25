@@ -74,3 +74,35 @@ Thus the level cap of a custom cup changes its battles, but not the stats in its
 - `ranker::ranking_rows` reads the rows of a file with their matchups, counters and stats.
 - `RankingEntry::trim` keeps only the fields that a ranking run reads. Write the entries with `ranker::encode`.
 - `roster::exclusions` gives every rule that keeps a species out of a cup.
+
+## Check a team against the rules of a cup
+
+A cup filter reads one Pokémon. The `teamrules` module checks the rules that only a team can break, such as a point budget.
+
+1. Call `teamrules::parse_json` with the name and the JSON of the cup. For a cup of the game master, call `teamrules::parse` with `RuleFields::of_cup`.
+2. Fill a `teamrules::Species` for each Pokémon. `teamrules::group_key` gives its species group.
+3. Call `Rules::entry` to evaluate the pools for the Pokémon.
+4. Call `Rules::check` with the members, the next pick and the size of the team. `None` means that the pick can join.
+
+`Reason::kind` gives the name of the broken rule, and `Reason::message` gives a sentence.
+
+A cup without rules gets two default rules: one Pokémon of each species group, and one Mega or Primal Pokémon.
+Write the other rules in the `teamRules` object of the cup:
+
+```json
+{"teamRules": {
+  "maxMegas": 0,
+  "uniqueTypes": true,
+  "factions": [{"name": "Water", "pool": [{"filterType": "type", "values": ["water"]}]}],
+  "limits": [{"name": "Legendary", "pool": [{"filterType": "tag", "values": ["legendary"]}], "min": 0, "max": 1}],
+  "slots": [{"name": "Kanto", "pool": [{"filterType": "dex", "values": [1, 151]}]}],
+  "points": {"budget": 10, "floor": 1, "costs": [{"points": 5, "pool": [{"filterType": "id", "values": ["medicham"]}]}]}
+}}
+```
+
+- A pool has the filters `type`, `tag`, `id` or `dex`. A Pokémon must match each filter. An ID also names the Shadow and XS forms.
+- Each member fits one faction, and each member fills its own slot.
+- A Pokémon costs the points of the first pool that it is in, or else the `floor`.
+- The check looks ahead. Each empty slot of the team keeps the `floor` points, and room for each `min`.
+- The older cup fields `tierRules`, `restrictedPokemon`, `restrictedPicks` and `slots` also give rules. Do not give one rule in both forms.
+- An error in `teamRules` is a `ParseError`. An older field that is not valid counts as absent.

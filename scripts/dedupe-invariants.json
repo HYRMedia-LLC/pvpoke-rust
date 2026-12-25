@@ -92,6 +92,28 @@
       "claim": "A new list never leaves a charged move of the old moveset in slot 0 or 1, except slot 0 for an empty list",
       "kind": "proven",
       "smt": "(set-logic QF_LIA)\n(declare-const n Int)\n(declare-const slot Int)\n(assert (and (>= n 0) (<= 0 slot 1)))\n(define-fun written () Bool (or (< slot n) (and (= slot 1) (< n 2))))\n(assert (and (not written) (not (and (= slot 0) (= n 0)))))\n(check-sat)\n"
+    },
+    {
+      "id": "BUDGET-1",
+      "component": "teamrules::Rules::check",
+      "claim": "The costs 0.1, 0.1 and 1.0 fit a budget of 1.2. A repeated subtraction leaves 0.9999999999999999 and blocks the third pick; the check with the tolerance lets it join",
+      "kind": "counterexample",
+      "original_smt": "(set-logic QF_FP)\n(define-fun budget () Float64 ((_ to_fp 11 53) RNE 1.2))\n(define-fun a () Float64 ((_ to_fp 11 53) RNE 0.1))\n(define-fun b () Float64 ((_ to_fp 11 53) RNE 0.1))\n(declare-const c Float64)\n(assert (= c ((_ to_fp 11 53) RNE 1.0)))\n(assert (fp.gt c (fp.sub RNE (fp.sub RNE budget a) b)))\n(check-sat)\n(get-value (c))\n",
+      "fixed_smt": "(set-logic QF_FP)\n(define-fun budget () Float64 ((_ to_fp 11 53) RNE 1.2))\n(define-fun a () Float64 ((_ to_fp 11 53) RNE 0.1))\n(define-fun b () Float64 ((_ to_fp 11 53) RNE 0.1))\n(declare-const c Float64)\n(assert (= c ((_ to_fp 11 53) RNE 1.0)))\n(define-fun points () Float64 (fp.add RNE (fp.add RNE a b) c))\n(define-fun tol () Float64 (fp.mul RNE ((_ to_fp 11 53) RNE 0.0000000000000017763568394002504646778106689453125) points))\n(assert (fp.gt (fp.sub RNE points budget) tol))\n(check-sat)\n"
+    },
+    {
+      "id": "BUDGET-2",
+      "component": "teamrules::over_budget",
+      "claim": "over_budget never blocks a team whose exact decimal cost is at most the budget (6 sums, each value and each sum rounded to nearest, model bound 9 rounding units)",
+      "kind": "proven",
+      "smt": "(set-logic QF_NRA)\n(define-fun u () Real (/ 1.0 9007199254740992.0))\n(declare-const exact Real)\n(declare-const limit Real)\n(declare-const points Real)\n(declare-const budget Real)\n(assert (and (>= exact 0.0) (<= exact 1000000.0) (> limit 0.0) (<= limit 1000000.0)))\n(assert (and (<= (* exact (- 1.0 (* 9.0 u))) points) (<= points (* exact (+ 1.0 (* 9.0 u))))))\n(assert (and (<= (* limit (- 1.0 u)) budget) (<= budget (* limit (+ 1.0 u)))))\n(define-fun over () Bool (> (- points budget) (* 16.0 u points)))\n(assert (<= exact limit))\n(assert over)\n(check-sat)\n"
+    },
+    {
+      "id": "BUDGET-3",
+      "component": "teamrules::over_budget",
+      "claim": "over_budget always blocks a team whose exact decimal cost is over the budget by one millionth or more, for budgets up to 1,000,000",
+      "kind": "proven",
+      "smt": "(set-logic QF_NRA)\n(define-fun u () Real (/ 1.0 9007199254740992.0))\n(declare-const exact Real)\n(declare-const limit Real)\n(declare-const points Real)\n(declare-const budget Real)\n(assert (and (>= exact 0.0) (<= exact 1000000.0) (> limit 0.0) (<= limit 1000000.0)))\n(assert (and (<= (* exact (- 1.0 (* 9.0 u))) points) (<= points (* exact (+ 1.0 (* 9.0 u))))))\n(assert (and (<= (* limit (- 1.0 u)) budget) (<= budget (* limit (+ 1.0 u)))))\n(define-fun over () Bool (> (- points budget) (* 16.0 u points)))\n(assert (>= exact (+ limit 0.000001)))\n(assert (not over))\n(check-sat)\n"
     }
   ]
 }

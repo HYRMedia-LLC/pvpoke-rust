@@ -22,10 +22,11 @@ Driven by `drive-api.sh`:
 7. [Start a battle with less HP](start-hp.md)
 8. [Read the ranking files](ranking-files.md)
 9. [Sort scores with NaN](order.md)
+10. [Check a team against the rules of a cup](team-rules.md)
 
 Driven by `verify-sync.sh`:
 
-10. [Update the game master](sync.md)
+11. [Update the game master](sync.md)
 
 ## Baseline preconditions
 
