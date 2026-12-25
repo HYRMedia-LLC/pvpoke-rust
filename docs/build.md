@@ -62,6 +62,8 @@ lychee --offline --include-fragments README.md docs .agents
 [shell.sh](../scripts/lint/shell.sh) runs ShellCheck with all optional checks and rejects a script that does not have the shfmt format.
 [deny.toml](../deny.toml) rejects crates with a security advisory, yanked or unmaintained crates, duplicate versions and new licenses.
 
+[dedupe-invariants.json](../scripts/dedupe-invariants.json) holds SMT-LIB 2 models of the shared rules, for [Z3](https://github.com/Z3Prover/z3). They are models: the tests in `tests/properties` check the code.
+
 Exceptions are banned. Fix the finding. Do not add a comment or a setting that turns off a check.
 
 Open `target/doc/pvpoke_rust/index.html` for the API reference.

@@ -1,0 +1,97 @@
+{
+  "invariants": [
+    {
+      "id": "ORDER-1",
+      "component": "order::cmp_f64",
+      "claim": "The order of two numbers is a total order, also with NaN",
+      "kind": "counterexample",
+      "original_smt": "(set-logic QF_FP)\n(declare-const a Float64)\n(declare-const b Float64)\n(declare-const c Float64)\n(define-fun lt ((x Float64) (y Float64)) Bool (fp.lt x y))\n(define-fun same ((x Float64) (y Float64)) Bool (and (not (lt x y)) (not (lt y x))))\n(assert (or (and (same a b) (same b c) (not (same a c))) (and (lt a b) (lt b c) (not (lt a c)))))\n(check-sat)\n(get-value (a b c))\n",
+      "fixed_smt": "(set-logic QF_FP)\n(declare-const a Float64)\n(declare-const b Float64)\n(declare-const c Float64)\n(define-fun lt ((x Float64) (y Float64)) Bool (or (fp.lt x y) (and (fp.isNaN x) (not (fp.isNaN y)))))\n(define-fun same ((x Float64) (y Float64)) Bool (and (not (lt x y)) (not (lt y x))))\n(assert (or (and (same a b) (same b c) (not (same a c))) (and (lt a b) (lt b c) (not (lt a c)))))\n(check-sat)\n"
+    },
+    {
+      "id": "IV-1",
+      "component": "pokemon::iv_spreads",
+      "claim": "The spread order is one strict order: HP down, then defense down, then attack down",
+      "kind": "proven",
+      "smt": "(set-logic QF_LIA)\n(declare-const a1 Int)\n(assert (<= 0 a1 15))\n(declare-const d1 Int)\n(assert (<= 0 d1 15))\n(declare-const h1 Int)\n(assert (<= 0 h1 15))\n(declare-const a2 Int)\n(assert (<= 0 a2 15))\n(declare-const d2 Int)\n(assert (<= 0 d2 15))\n(declare-const h2 Int)\n(assert (<= 0 h2 15))\n(define-fun ix ((a Int) (d Int) (h Int)) Int (+ (* 256 (- 15 h)) (* 16 (- 15 d)) (- 15 a)))\n(define-fun before () Bool (or (> h1 h2) (and (= h1 h2) (or (> d1 d2) (and (= d1 d2) (> a1 a2))))))\n(assert (not (= before (< (ix a1 d1 h1) (ix a2 d2 h2)))))\n(check-sat)\n"
+    },
+    {
+      "id": "IV-2",
+      "component": "pokemon::iv_spreads",
+      "claim": "Two spreads can have the same stat product, so the spread order decides the first one (Medicham at level 50, 5/15/15 and 5/15/14)",
+      "kind": "asymmetry",
+      "smt": "(set-logic QF_LIRA)\n(declare-const h1 Int)\n(declare-const h2 Int)\n(assert (and (<= 0 h2) (< h2 h1) (<= h1 15)))\n(define-fun hp ((iv Int)) Int (to_int (* 0.84029999 (to_real (+ 155 iv)))))\n(assert (= (hp h1) (hp h2)))\n(assert (= h1 15))\n(check-sat)\n(get-value (h1 h2 (hp h1) (hp h2)))\n"
+    },
+    {
+      "id": "IV-3",
+      "component": "pokemon::generate_iv_combinations",
+      "claim": "A search can start at the level of a spread with higher IVs: no level below it reaches the CP limit",
+      "kind": "proven",
+      "smt": "(set-logic QF_NIRA)\n(declare-const f Real)\n(declare-const g Real)\n(declare-const m Real)\n(declare-const cp Int)\n; f and g: the CP without the multiplier, for the higher and the lower IVs. m: the squared multiplier of a level below.\n(assert (and (<= 0.0 g f) (> m 0.0)))\n(assert (< (to_int (/ (* f m) 10.0)) cp))\n(assert (>= (to_int (/ (* g m) 10.0)) cp))\n(check-sat)\n"
+    },
+    {
+      "id": "CP-1",
+      "component": "pokemon::cp_at",
+      "claim": "The CP formula has no minimum, but the game shows at least 10 CP",
+      "kind": "asymmetry",
+      "smt": "(set-logic QF_NIRA)\n(declare-const x Real)\n(assert (and (= x (* 60.0 0.094 0.094)) (< (to_int x) 10)))\n(check-sat)\n(get-value (x (to_int x)))\n"
+    },
+    {
+      "id": "HP-1",
+      "component": "pokemon::set_start_hp_fraction",
+      "claim": "A fraction below 1 never starts a battle with full HP",
+      "kind": "counterexample",
+      "original_smt": "(set-logic QF_NIRA)\n(declare-const f Real)\n(define-const hp Int 100)\n(assert (and (> f 0.0) (< f 1.0)))\n(define-fun start () Int (to_int (* f (to_real hp))))\n(define-fun set () Int (ite (= start 0) hp start))\n(assert (= set hp))\n(check-sat)\n(get-value (f hp start set))\n",
+      "fixed_smt": "(set-logic QF_NIRA)\n(declare-const f Real)\n(declare-const hp Int)\n(assert (and (>= f 0.0) (< f 1.0) (>= hp 10)))\n(define-fun fl () Int (to_int (* f (to_real hp))))\n(define-fun start () Int (ite (< fl 1) 1 fl))\n(define-fun set () Int (ite (= start 0) hp (ite (< start hp) start hp)))\n(assert (or (= set hp) (< set 1)))\n(check-sat)\n"
+    },
+    {
+      "id": "HP-2",
+      "component": "teamranker settings, pokemon::start_hp_at",
+      "claim": "The team settings of PvPoke keep a start HP of 0, set_start_hp_fraction gives 1",
+      "kind": "asymmetry",
+      "smt": "(set-logic QF_LIRA)\n(declare-const f Real)\n(define-fun fl () Int (to_int (* f 100.0)))\n(assert (= f 0.005))\n(assert (not (= fl (ite (< fl 1) 1 fl))))\n(check-sat)\n(get-value (f fl (ite (< fl 1) 1 fl)))\n"
+    },
+    {
+      "id": "CAP-1",
+      "component": "Cup::own_level_cap",
+      "claim": "The cap of a cup is used when it is present and not 0, else the default: the same as the truth test of JavaScript",
+      "kind": "proven",
+      "smt": "(set-logic QF_LRA)\n(declare-const present Bool)\n(declare-const cap Real)\n(define-fun js () Real (ite (and present (not (= cap 0.0))) cap 50.0))\n(define-fun some () Bool (and present (distinct cap 0.0)))\n(define-fun own () Real (ite some cap 50.0))\n(assert (or (not (= js own)) (= own 0.0)))\n(check-sat)\n"
+    },
+    {
+      "id": "CAP-2",
+      "component": "ranker::build_overall",
+      "claim": "PvPoke looks up the cup of the overall rows by name, so the cap of a custom cup object changes its battles but not these rows",
+      "kind": "asymmetry",
+      "smt": "(set-logic QF_LRA)\n(declare-const custom Bool)\n(declare-const cap Real)\n(assert (and custom (= cap 40.0)))\n(define-fun battle () Real cap)\n(define-fun rows () Real (ite custom 50.0 cap))\n(assert (not (= battle rows)))\n(check-sat)\n(get-value (custom battle rows))\n"
+    },
+    {
+      "id": "LIST-1",
+      "component": "roster duplicate rule",
+      "claim": "The duplicate rule gives the same result as the rule before the reasons were added, for both rule sets",
+      "kind": "proven",
+      "smt": "(set-logic QF_LIA)\n(declare-const pvpoke Bool)\n(declare-const euicTag Bool)\n(declare-const dupTag Bool)\n(declare-const euicCup Bool)\n(declare-const allRetro Bool)\n(declare-const halloween Bool)\n(declare-const cp Int)\n(define-fun allowed () Bool (ite pvpoke (and (or (not euicTag) euicCup) (or (not dupTag) (and (= cp 1500) allRetro))) (or (not dupTag) (and (= cp 1500) (or allRetro halloween)))))\n(define-fun excluded () Bool (ite pvpoke (or (and euicTag (not euicCup)) (and dupTag (not (and (= cp 1500) allRetro)))) (and dupTag (not (and (= cp 1500) (or allRetro halloween))))))\n(assert (= allowed excluded))\n(check-sat)\n"
+    },
+    {
+      "id": "ID-1",
+      "component": "gamemaster::base_id",
+      "claim": "An id has only its first Shadow part removed, thus a second part stays",
+      "kind": "asymmetry",
+      "smt": "(set-logic QF_S)\n(declare-const id String)\n(declare-const out String)\n(assert (= id \"a_shadow_shadow\"))\n(assert (= out (str.replace (str.replace id \"_shadow\" \"\") \"_xs\" \"\")))\n(assert (str.contains out \"_shadow\"))\n(check-sat)\n(get-value (id out))\n"
+    },
+    {
+      "id": "FILE-1",
+      "component": "RankingEntry::trim",
+      "claim": "Each slot that a run reads has the same move after the trim",
+      "kind": "proven",
+      "smt": "(set-logic QF_LIA)\n(declare-const len Int)\n(declare-const keep Int)\n(declare-const slot Int)\n(assert (and (>= len 0) (<= 1 keep 2) (<= 0 slot) (< slot keep)))\n(define-fun cut () Int (ite (< len keep) len keep))\n(assert (not (= (< slot len) (< slot cut))))\n(check-sat)\n"
+    },
+    {
+      "id": "MOVE-1",
+      "component": "pokemon::select_moveset",
+      "claim": "A new list never leaves a charged move of the old moveset in slot 0 or 1, except slot 0 for an empty list",
+      "kind": "proven",
+      "smt": "(set-logic QF_LIA)\n(declare-const n Int)\n(declare-const slot Int)\n(assert (and (>= n 0) (<= 0 slot 1)))\n(define-fun written () Bool (or (< slot n) (and (= slot 1) (< n 2))))\n(assert (and (not written) (not (and (= slot 0) (= n 0)))))\n(check-sat)\n"
+    }
+  ]
+}
