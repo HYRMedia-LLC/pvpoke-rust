@@ -1,6 +1,6 @@
 ---
 name: verify
-description: Verify pvpoke-rust, the Rust library that ports PvPoke's battle simulator and rankings, through its public API from programs outside the crate. Compares rankings, rosters and IVs with PvPoke's JavaScript and, byte by byte, with an older commit, and checks the game master sync. Use it after a change to data, stats, IVs, movesets, battles, rosters, rankings or ranking files, and before you claim that a refactor changes no result.
+description: Verify pvpoke-rust, the Rust library that ports PvPoke's battle simulator and rankings, through its public API from programs outside the crate. Compares rankings, rosters and IVs with PvPoke's JavaScript and, byte by byte, with an older commit, and checks the game master sync. Use it after a change to data, stats, IVs, movesets, battles, rosters, team rules, rankings or ranking files, and before you claim that a refactor changes no result.
 ---
 
 # Verify pvpoke-rust

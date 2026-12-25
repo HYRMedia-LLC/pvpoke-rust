@@ -20,6 +20,7 @@ use pvpoke_rust::pokemon::{
 use pvpoke_rust::ranker::ranking_rows;
 use pvpoke_rust::roster::{Exclusion, ListOptions, exclusions, filtered_list};
 use pvpoke_rust::teamranker::cmp_f64;
+use pvpoke_rust::teamrules::{Entry, RuleFields, Rules, Species, group_key, parse, parse_json};
 
 fn expect<T: PartialEq + std::fmt::Debug>(what: &str, got: &T, want: &T) -> Result<()> {
     println!("{what}: {got:?}");
@@ -201,6 +202,89 @@ fn eligibility(gm: &GameMaster, formats: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// The picks that join in order, each with the name of the rule that blocks it, or "joins".
+fn picks(gm: &GameMaster, rules: &Rules, size: usize, ids: &[&str]) -> Result<Vec<&'static str>> {
+    let mut team: Vec<Entry> = Vec::new();
+    let mut results = Vec::new();
+    for id in ids {
+        let data = gm.pokemon_by_id(id).ok_or("unknown species")?;
+        let entry = rules.entry(&Species {
+            id,
+            group: group_key(data.dex, "", "", id),
+            dex: data.dex,
+            types: data.types.iter().map(|t| t.as_str()).collect(),
+            tags: &data.tags,
+        });
+        if let Some(why) = rules.check(&team, &entry, size) {
+            println!("  {}", why.message(&data.species_name, "the member"));
+            results.push(why.kind());
+        } else {
+            team.push(entry);
+            results.push("joins");
+        }
+    }
+    Ok(results)
+}
+
+fn team_rules(gm: &GameMaster) -> Result<()> {
+    let open = gm.cup_by_name("all").ok_or("no open cup")?;
+    let default = parse(&open.name, &RuleFields::of_cup(open))?;
+    let ids = [
+        "charizard",
+        "charizard_shadow",
+        "gyarados_mega",
+        "steelix_mega",
+        "azumarill",
+    ];
+    expect(
+        "default rules",
+        &picks(gm, &default, 6, &ids)?,
+        &vec![
+            "joins",
+            "duplicateSpeciesGroup",
+            "joins",
+            "secondMega",
+            "joins",
+        ],
+    )?;
+    // Each cup has one rule, and the last pick of its list breaks it.
+    let ids = ["medicham", "azumarill", "steelix"];
+    let water = r#"[{"filterType":"type","values":["water","fighting"]}]"#;
+    let steel = r#"[{"filterType":"type","values":["steel"]}]"#;
+    let cups = [
+        (
+            "factionMismatch",
+            format!(r#"{{"factions":[{{"pool":{water}}}]}}"#),
+        ),
+        (
+            "limitMinimum",
+            format!(r#"{{"limits":[{{"name":"A","pool":{water},"min":3}}]}}"#),
+        ),
+        (
+            "slotTaken",
+            format!(r#"{{"slots":[{{"pool":{water}}},{{"pool":{water}}}]}}"#),
+        ),
+        (
+            "pointLimitExceeded",
+            format!(
+                r#"{{"points":{{"budget":0.5,"floor":0.1,"costs":[{{"points":0.4,"pool":{steel}}}]}}}}"#
+            ),
+        ),
+        (
+            "joins",
+            format!(
+                r#"{{"points":{{"budget":0.6,"floor":0.1,"costs":[{{"points":0.4,"pool":{steel}}}]}}}}"#
+            ),
+        ),
+    ];
+    for (want, rules) in cups {
+        let rules = parse_json("mine", format!(r#"{{"teamRules":{rules}}}"#).as_bytes())?;
+        expect(want, &picks(gm, &rules, 3, &ids)?.pop(), &Some(want))?;
+    }
+    let wrong = parse_json("mine", br#"{"teamRules":{"budget":1}}"#);
+    expect("an unknown rule is an error", &wrong.is_err(), &true)
+}
+
 fn files(gm: &GameMaster, data: &Path) -> Result<()> {
     expect("types", &TYPE_NAMES.len(), &18)?;
     // Each ranking file of the data directory has a path that the library gives, and it reads.
@@ -336,6 +420,8 @@ fn main() -> Result<()> {
     start_hp(&gm)?;
     println!("== Eligibility");
     eligibility(&gm, formats)?;
+    println!("== Team rules");
+    team_rules(&gm)?;
     println!("== Ranking files");
     files(&gm, data)?;
     println!("== Order with NaN");
