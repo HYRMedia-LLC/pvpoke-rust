@@ -23,6 +23,11 @@ The [benchmark](../examples/benchmark.rs) loads the game master once.
 It measures the time for `ranker::run` with the matchup matrix enabled.
 It reports the median for the two-species example and for the full Great League cup.
 Use the same computer and game master for each comparison.
+A [second benchmark](../examples/benchmark_shared.rs) measures the IV combinations, the cup list and the overall ranking.
+
+```sh
+cargo run --locked --release --example benchmark_shared
+```
 
 ## Check a change
 
