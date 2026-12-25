@@ -92,3 +92,24 @@ fn matrix_timeline() {
             .any(|e| matches!(e.kind, crate::battle::EventKind::Fast(..)))
     );
 }
+
+/// The order is total: a NaN is below every number, so numbers that differ never both equal a third value.
+#[test]
+fn cmp_f64_is_a_total_order() {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    let values = [f64::NAN, f64::NEG_INFINITY, -1.0, -0.0, 0.0, 500.0];
+    for a in values {
+        for b in values {
+            assert_eq!(cmp_f64(a, b), cmp_f64(b, a).reverse(), "{a} and {b}");
+            for c in values {
+                if cmp_f64(a, b) == Equal && cmp_f64(b, c) == Equal {
+                    assert_eq!(cmp_f64(a, c), Equal, "{a}, {b} and {c}");
+                }
+            }
+        }
+    }
+    assert_eq!(
+        (cmp_f64(f64::NAN, -1.0), cmp_f64(1.0, 0.0)),
+        (Less, Greater)
+    );
+}

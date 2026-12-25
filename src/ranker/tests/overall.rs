@@ -3,8 +3,8 @@
 use crate::gamemaster::{OverrideSet, overrides};
 use crate::ranker::overall::overall_score;
 use crate::ranker::{
-    Config, Error, MovesOut, Moveset, RankEntry, RunResult, ScenarioResult, build_overall,
-    build_overall_from,
+    Config, Error, MovesOut, Moveset, OVERALL_CATEGORIES, RankEntry, RunResult, ScenarioResult,
+    Setup, build_overall, build_overall_from,
 };
 use crate::test_data::game_master as data_gm;
 
@@ -113,4 +113,32 @@ fn build_overall_from_needs_five_scenarios() {
         build_overall_from(gm, &cfg, &res),
         Err(Error::PipelineScenarios)
     ));
+}
+
+/// The overall rows find the cup by its name in the gamemaster, as PvPoke's RankerOverall.js does. The level cap of a
+/// custom cup object applies to its battles only.
+#[test]
+fn overall_rows_read_the_level_cap_of_the_gamemaster_cup() {
+    let gm = data_gm();
+    let e = [entry("medicham", &["COUNTER", "PSYCHIC", "none"])];
+    let run = RunResult {
+        scenarios: (OVERALL_CATEGORIES.iter())
+            .map(|slug| ScenarioResult {
+                slug: slug.to_string(),
+                entries: e.to_vec(),
+                matrix: None,
+            })
+            .collect(),
+        ..RunResult::default()
+    };
+    let product = |cup: &str| {
+        let mut cup = gm.cup_by_name(cup).unwrap().clone();
+        cup.level_cap = Some(40.0);
+        let mut cfg = Config::new(1500, cup);
+        cfg.ranking_data = Some(vec![]);
+        assert_eq!(Setup::new(gm, &cfg).unwrap().level_cap, 40.0);
+        let result = build_overall_from(gm, &cfg, &run).unwrap();
+        result.overall[0].stats.product
+    };
+    assert_eq!((product("custom"), product("classic")), (2103, 1901));
 }

@@ -35,6 +35,9 @@ const NAMES: [&str; NUM_TYPES + 1] = [
     "ground", "ice", "normal", "poison", "psychic", "rock", "steel", "water", "none",
 ];
 
+/// The names of the 18 types in index order, without the "none" of `Type::None`.
+pub const TYPE_NAMES: [&str; NUM_TYPES] = *NAMES.first_chunk().expect("18 names and \"none\"");
+
 impl Type {
     /// Every type in index order, `None` last.
     pub const ALL: [Type; NUM_TYPES + 1] = [

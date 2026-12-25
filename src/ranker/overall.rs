@@ -1,13 +1,12 @@
 //! Overall and consistency rankings.
 
-use std::cmp::Ordering;
-
 use serde::Serialize;
 
+use super::Error;
 use super::output::{MatchupOut, MovesOut, Moveset, RankEntry};
 use super::score::max_nan;
-use super::{DEFAULT_LEVEL_CAP, Error, level_cap_of};
-use crate::gamemaster::{GameMaster, OverrideSet};
+use crate::gamemaster::{DEFAULT_LEVEL_CAP, GameMaster, OverrideSet};
+use crate::order::cmp_f64;
 use crate::pokemon::{Arena, MoveSlot, MoveUse, Pokemon, calculate_consistency, select_move};
 
 /// The five scenario rankings the overall ranking reads, in its order.
@@ -63,12 +62,6 @@ pub struct OverallResult<'gm> {
     pub consistency: Vec<OverallEntry<'gm>>,
 }
 
-/// The order of two numbers: NaN below every number, the zeros equal.
-fn cmp_num(a: f64, b: f64) -> Ordering {
-    a.partial_cmp(&b)
-        .unwrap_or_else(|| b.is_nan().cmp(&a.is_nan()))
-}
-
 /// `BuildOverall`: the overall and consistency rankings of a cup and CP from its five scenario rankings (in
 /// `OVERALL_CATEGORIES` order). Each ranking is sorted by species name and the rows are paired by position;
 /// the overall score is a weighted geometric mean of the scenario scores and the moveset's consistency,
@@ -85,7 +78,7 @@ pub fn build_overall<'gm>(
     let cup = gm
         .cup_by_name(cup_name)
         .ok_or_else(|| Error::UnknownCup(cup_name.to_string()))?;
-    let arena = Arena::new(cp, level_cap_of(cup).unwrap_or(DEFAULT_LEVEL_CAP));
+    let arena = Arena::new(cp, cup.own_level_cap().unwrap_or(DEFAULT_LEVEL_CAP));
     let cup_overrides = overrides
         .iter()
         .rfind(|o| o.league == cp && o.cup == cup.name);
@@ -97,7 +90,7 @@ pub fn build_overall<'gm>(
     }
 
     // The overall file, best to worst.
-    built.sort_by(|a, b| cmp_num(b.0.score, a.0.score));
+    built.sort_by(|a, b| cmp_f64(b.0.score, a.0.score));
     // The consistency file: the same rows, scored and ordered by consistency, without the scores list.
     let mut consistency: Vec<OverallEntry> = built
         .iter()
@@ -107,7 +100,7 @@ pub fn build_overall<'gm>(
             ..e.clone()
         })
         .collect();
-    consistency.sort_by(|a, b| cmp_num(b.score, a.score));
+    consistency.sort_by(|a, b| cmp_f64(b.score, a.score));
     Ok(OverallResult {
         overall: built.into_iter().map(|(e, _)| e).collect(),
         consistency,
@@ -149,7 +142,7 @@ fn row_of<'gm>(e: &RankEntry<'gm>) -> OverallEntry<'gm> {
     let sorted = |list: &[MoveUse<'gm>]| {
         let mut l = list.to_vec();
         l.sort_by(|a, b| b.move_id.cmp(a.move_id));
-        l.sort_by(|a, b| cmp_num(b.uses.unwrap_or(0.0), a.uses.unwrap_or(0.0)));
+        l.sort_by(|a, b| cmp_f64(b.uses.unwrap_or(0.0), a.uses.unwrap_or(0.0)));
         l
     };
     OverallEntry {
@@ -249,7 +242,7 @@ pub(super) fn overall_score(scores: [f64; 5], consistency: f64) -> f64 {
         max_nan(scores[2], scores[3]),
         scores[4],
     ];
-    sorted.sort_by(|a, b| cmp_num(*b, *a));
+    sorted.sort_by(|a, b| cmp_f64(*b, *a));
     let pow = libm::pow;
     let mut score = pow(
         pow(sorted[0], 12.0)

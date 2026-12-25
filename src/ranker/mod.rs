@@ -29,16 +29,10 @@ pub use pipeline::{
 };
 
 use crate::battle::{self, Battle};
-use crate::gamemaster::{Cup, GameMaster, OverrideSet, RankingEntry, Scenario};
+pub use crate::gamemaster::CUSTOM_CUP;
+use crate::gamemaster::{Cup, DEFAULT_LEVEL_CAP, GameMaster, OverrideSet, RankingEntry, Scenario};
 use crate::pokemon::{self, Arena, Pokemon};
 use crate::roster;
-
-/// The cup name of a custom cup object (PvPoke's custom rankings page): the scoring runs 7 passes, and the low
-/// performers leave the Pokemon list too.
-pub const CUSTOM_CUP: &str = "custom";
-
-/// The default level cap of a battle.
-const DEFAULT_LEVEL_CAP: f64 = 50.0;
 
 /// How the ranked Pokemon get their moves, the two modes of PvPoke's Ranker.js.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -285,11 +279,11 @@ impl<'c> Setup<'c> {
             let c = gm
                 .cup_by_name(&cup.name)
                 .ok_or_else(|| Error::UnknownCup(cup.name.clone()))?;
-            if let Some(l) = level_cap_of(c) {
+            if let Some(l) = c.own_level_cap() {
                 level_cap = l;
             }
         }
-        if let Some(l) = level_cap_of(&cup) {
+        if let Some(l) = cup.own_level_cap() {
             level_cap = l;
         }
 
@@ -346,11 +340,6 @@ impl<'c> Setup<'c> {
             .iter()
             .find(|o| o.league == self.cp && o.cup == self.cup.name)
     }
-}
-
-/// The level cap of a cup, when it has one.
-fn level_cap_of(c: &Cup) -> Option<f64> {
-    c.level_cap.filter(|&l| l != 0.0)
 }
 
 /// The list of the Pokemon of a run, with the list index of each target.
