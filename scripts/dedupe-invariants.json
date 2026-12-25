@@ -81,7 +81,7 @@
     },
     {
       "id": "FILE-1",
-      "component": "RankingEntry::trim",
+      "component": "RankingEntry::trim, gamemaster::trim_rankings",
       "claim": "Each slot that a run reads has the same move after the trim",
       "kind": "proven",
       "smt": "(set-logic QF_LIA)\n(declare-const len Int)\n(declare-const keep Int)\n(declare-const slot Int)\n(assert (and (>= len 0) (<= 1 keep 2) (<= 0 slot) (< slot keep)))\n(define-fun cut () Int (ite (< len keep) len keep))\n(assert (not (= (< slot len) (< slot cut))))\n(check-sat)\n"

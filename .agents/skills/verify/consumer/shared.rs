@@ -11,7 +11,8 @@ use common::{Result, SPREADS, battle_lines, game_master, parse_format};
 use pvpoke_rust::battle::Battle;
 use pvpoke_rust::damage::TYPE_NAMES;
 use pvpoke_rust::gamemaster::{
-    GameMaster, LEAGUES, RANKING_CATEGORIES, base_id, override_path, ranking_path,
+    GameMaster, LEAGUES, RANKING_CATEGORIES, RankingEntry, base_id, override_path, ranking_path,
+    rankings, trim_rankings,
 };
 use pvpoke_rust::pokemon::{
     Arena, CPMS, Ivs, Pokemon, cp_at, cpm_by_level, for_each_highest_level, highest_level,
@@ -285,10 +286,21 @@ fn team_rules(gm: &GameMaster) -> Result<()> {
     expect("an unknown rule is an error", &wrong.is_err(), &true)
 }
 
+/// Trims a ranking file and gives its new size. A run must read the same entries from it.
+fn trimmed_size(path: &str, file: &[u8]) -> Result<usize> {
+    let trimmed = trim_rankings(file)?;
+    let mut want = rankings(file)?;
+    want.iter_mut().for_each(RankingEntry::trim);
+    if rankings(&trimmed)? != want {
+        return Err(format!("{path}: the trimmed file has other entries").into());
+    }
+    Ok(trimmed.len())
+}
+
 fn files(gm: &GameMaster, data: &Path) -> Result<()> {
     expect("types", &TYPE_NAMES.len(), &18)?;
     // Each ranking file of the data directory has a path that the library gives, and it reads.
-    let mut rankings = 0;
+    let (mut read, mut size, mut trimmed) = (0, 0, 0);
     for dir in fs::read_dir(data.join("rankings"))? {
         let dir = dir?;
         let cup = dir.file_name().into_string().map_err(|_| "file name")?;
@@ -304,6 +316,8 @@ fn files(gm: &GameMaster, data: &Path) -> Result<()> {
                 if rows.is_empty() || rows.iter().any(|r| r.species_id.is_empty()) {
                     return Err(format!("{path}: a row without a species").into());
                 }
+                size += bytes.len();
+                trimmed += trimmed_size(&path, &bytes)?;
             }
         }
         let mut found = 0;
@@ -313,9 +327,16 @@ fn files(gm: &GameMaster, data: &Path) -> Result<()> {
         if named == 0 || named != found {
             return Err(format!("rankings/{cup}: {named} of {found} files have a path").into());
         }
-        rankings += named;
+        read += named;
     }
-    println!("{rankings} ranking files read");
+    println!("{read} ranking files read");
+    println!("{size} bytes trimmed to {trimmed}");
+    let no_score = trim_rankings(br#"[{"speciesId":"medicham"}]"#);
+    expect(
+        "a trim without a score is an error",
+        &no_score.is_err(),
+        &true,
+    )?;
 
     // Each override file of the data directory has the path that the library gives.
     let mut overrides = 0;

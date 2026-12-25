@@ -72,7 +72,8 @@ Thus the level cap of a custom cup changes its battles, but not the stats in its
 
 - `gamemaster::ranking_path` and `gamemaster::override_path` name the files of a cup. `Cup::ranking_cup` gives the cup name for the path.
 - `ranker::ranking_rows` reads the rows of a file with their matchups, counters and stats.
-- `RankingEntry::trim` keeps only the fields that a ranking run reads. Write the entries with `ranker::encode`.
+- `gamemaster::trim_rankings` gives a smaller ranking file with only the fields that a ranking run reads. An entry without a score is an error.
+- `RankingEntry::trim` does the same for decoded entries. Write them with `ranker::encode`. A missing score is then 0.
 - `roster::exclusions` gives every rule that keeps a species out of a cup.
 
 ## Check a team against the rules of a cup
