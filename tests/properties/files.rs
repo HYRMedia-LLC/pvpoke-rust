@@ -85,6 +85,69 @@ fn a_trimmed_ranking_file() {
     );
 }
 
+/// The trim of a file and the trim of its decoded entries give a run the same input.
+#[test]
+fn a_trimmed_file_reads_as_the_trimmed_entries() {
+    check(0x7214, 200, |d| {
+        let mut rows: Vec<_> = (0..d.below(12)).map(|_| row(d)).collect();
+        for row in &mut rows {
+            if d.flag() {
+                // An override can write the fast move as a list.
+                row["moveset"][0] = json!([row["moveset"][0]]);
+            }
+            if d.flag() {
+                row["moves"]["extraChargedMoves"] = row["moves"]["chargedMoves"].clone();
+            }
+        }
+        let mark = ["", "\u{feff}"][d.below(2)];
+        let file = format!("{mark}{}", json!(rows));
+        let mut want = rankings(file.as_bytes()).map_err(|e| e.to_string())?;
+        want.iter_mut().for_each(RankingEntry::trim);
+        let trimmed = trim_rankings(file.as_bytes()).map_err(|e| e.to_string())?;
+        let got = rankings(&trimmed).map_err(|e| e.to_string())?;
+        if got == want {
+            Ok(())
+        } else {
+            Err(format!("{got:?} is not {want:?}"))
+        }
+    });
+}
+
+#[test]
+fn a_trimmed_file_needs_a_score() {
+    let error = trim_rankings(br#"[{"speciesId":"a","moveset":[],"moves":{}}]"#).unwrap_err();
+    assert!(error.to_string().contains("missing field `score`"));
+}
+
+/// The trimmed file has the text of the input for the fast move in a list and for the whole score.
+#[test]
+fn a_trimmed_file_keeps_the_form_of_the_values() {
+    for text in [
+        r#"[{"speciesId":"a","score":1,"moveset":[["X"],"Y"],"moves":{}}]"#,
+        r#"[{"speciesId":"a","score":99.0,"moveset":["X","Y"],"moves":{}}]"#,
+    ] {
+        let trimmed = trim_rankings(text.as_bytes()).unwrap();
+        assert_eq!(String::from_utf8(trimmed).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_trimmed_file_reads_an_escaped_id() {
+    let trimmed = trim_rankings(br#"[{"speciesId":"\u0061","score":1}]"#).unwrap();
+    assert_eq!(rankings(&trimmed).unwrap()[0].species_id, "a");
+}
+
+/// A run does not use `scores` and `uses`, so their values are not checked.
+#[test]
+fn a_trimmed_file_does_not_read_the_unused_fields() {
+    let file = br#"[{"speciesId":"a","score":1,"scores":[null],"moves":{"fastMoves":[{"moveId":"F","uses":"x"}]}}]"#;
+    let trimmed = trim_rankings(file).unwrap();
+    assert_eq!(
+        String::from_utf8(trimmed).unwrap(),
+        r#"[{"speciesId":"a","score":1,"moveset":[],"moves":{"fastMoves":[{"moveId":"F"}]}}]"#
+    );
+}
+
 /// The Megas of a custom cup: the ranking data has every row of the "all" ranking, then the rows of the "mega"
 /// ranking for the species that "all" does not have. The low performers come from "all" only.
 #[test]
