@@ -33,8 +33,8 @@ pub use damage::initialize_move;
 pub use damage_table::DamageTable;
 pub use forms::{FormStats, battle_form_step, battle_start_form_id, scaled_battle_form};
 pub use ivs::{
-    IvCombination, IvOrder, IvStat, generate_iv_combinations, highest_level, iv_spreads,
-    maximize_stat,
+    IvCombination, IvOrder, IvStat, for_each_highest_level, generate_iv_combinations,
+    highest_level, iv_spreads, maximize_stat,
 };
 pub use moves::{BuffTarget, Move, MoveId, MoveTags};
 pub use new::legacy_moves;

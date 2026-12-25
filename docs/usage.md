@@ -39,7 +39,7 @@ To control the players yourself, implement `battle::PlayerAi` and run a `battle:
 Use these functions in place of a copy of the formula:
 
 - `pokemon::cp_at` and `pokemon::stats_at` give the CP and the stats of base stats, IVs and a CP multiplier.
-- `pokemon::iv_spreads` and `pokemon::highest_level` give the IV spreads in PvPoke's order and the highest level below a CP limit.
+- `pokemon::iv_spreads` and `pokemon::highest_level` give the IV spreads in PvPoke's order and the highest level below a CP limit. `pokemon::for_each_highest_level` gives both for all spreads in one search.
 - `pokemon::select_moveset` selects the fast move and the charged moves of one moveset.
 - `pokemon::set_start_hp_fraction` sets the start HP to a part of the maximum HP, at least 1.
 

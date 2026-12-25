@@ -60,6 +60,39 @@ pub fn iv_spreads(floor: i32) -> impl Iterator<Item = Ivs> {
         .flat_map(move |hp| down().flat_map(move |def| down().map(move |atk| Ivs { atk, def, hp })))
 }
 
+/// Calls `visit` with every spread of `iv_spreads`, in that order, and the index in `CPMS` and the CP of its
+/// `highest_level` in `levels`, `None` when no level fits. It is much faster than one `highest_level` call for each
+/// spread.
+pub fn for_each_highest_level(
+    base: Stats,
+    floor: i32,
+    levels: RangeInclusive<usize>,
+    target_cp: i32,
+    mut visit: impl FnMut(Ivs, Option<(usize, i32)>),
+) {
+    let roots = |stat: f64| std::array::from_fn::<f64, 16, _>(|iv| (stat + iv as f64).sqrt());
+    let (def_root, hp_root) = (roots(base.def), roots(base.hp));
+    let (first, last) = levels.into_inner();
+    for hp in (floor..=15).rev() {
+        // A lower IV fits at the same level or a higher one, so a search starts at the level of the spread before it:
+        // one attack IV higher, or at attack 15 one defense IV higher.
+        let mut row_start = first;
+        for def in (floor..=15).rev() {
+            let mut start = row_start;
+            for atk in (floor..=15).rev() {
+                let attack = base.atk + f64::from(atk);
+                let factor = attack * def_root[def as usize] * hp_root[hp as usize];
+                let found = fit(factor, start..=last, target_cp);
+                start = found.map_or(start, |(index, _)| start.max(index));
+                if atk == 15 {
+                    row_start = start;
+                }
+                visit(Ivs { atk, def, hp }, found);
+            }
+        }
+    }
+}
+
 /// `GenerateIVCombinations`: every IV combination (`iv_spreads` from the IV floor) at the highest level that fits
 /// the arena CP and this Pokemon's level cap, sorted by `sort` (a stable sort, so ties keep that order) and cut to
 /// `count`. A combination is dropped when one of its `filters` stats is below the value. `iv_floor` (0 to 15) 0
@@ -85,42 +118,23 @@ pub fn generate_iv_combinations(
         IvOrder::Descending => cmp_f64(b, a),
         IvOrder::Ascending => cmp_f64(a, b),
     };
-    let base = p.base_stats;
-    let roots = |stat: f64| std::array::from_fn::<f64, 16, _>(|iv| (stat + iv as f64).sqrt());
-    let (def, hp) = (roots(base.def), roots(base.hp));
-    // A lower IV fits at the same level or a higher one, so a search starts at the level of the spread before it: one
-    // attack IV higher, or at attack 15 one defense IV higher.
-    let (mut start, mut row_start) = (*levels.start(), *levels.start());
     let mut best = None;
     let mut out = Vec::with_capacity(if count == 1 { 16 } else { 4096 });
-    for ivs in iv_spreads(lowest_iv(p, iv_floor).max(0)) {
-        if ivs.atk == 15 {
-            start = if ivs.def == 15 {
-                *levels.start()
-            } else {
-                row_start
-            };
-        }
-        let factor = (base.atk + f64::from(ivs.atk)) * def[ivs.def as usize] * hp[ivs.hp as usize];
-        let Some((index, cp)) = fit(factor, start..=*levels.end(), arena.cp) else {
-            continue;
-        };
-        start = start.max(index);
-        if ivs.atk == 15 {
-            row_start = start;
-        }
-        let c = combination(base, ivs, index, cp);
+    let floor = lowest_iv(p, iv_floor).max(0);
+    for_each_highest_level(p.base_stats, floor, levels, arena.cp, |ivs, found| {
+        let Some((index, cp)) = found else { return };
+        let c = combination(p.base_stats, ivs, index, cp);
         let v = c.stat(sort);
         if count == 1 {
             if best.is_some_and(|b| cmp(v, b).is_gt()) {
-                continue;
+                return;
             }
             best = Some(v);
         }
         if !filters.iter().any(|&(s, v)| c.stat(s) < v) {
             out.push((v, c));
         }
-    }
+    });
     out.sort_by(|a, b| cmp(a.0, b.0));
     out.truncate(count);
     out.into_iter().map(|(_, c)| c).collect()
@@ -161,7 +175,8 @@ fn level_indexes(p: &Pokemon, target_cp: i32) -> Option<RangeInclusive<usize>> {
 }
 
 /// The combination of these IVs at the highest level of `levels` that fits the CP, `None` when no level fits.
-/// `levels` holds indexes of `CPMS` (`level_index`). A level whose CP is the limit ends the search, as in PvPoke.
+/// `levels` holds indexes of `CPMS` (`level_index`). A level whose CP is the limit ends the search, as in PvPoke. When
+/// the first level of `levels` is above the CP, the level before it is the result if it fits.
 pub fn highest_level(
     base: Stats,
     ivs: Ivs,

@@ -155,6 +155,37 @@ fn formulas_on_base_stats_match_the_pokemon() {
     });
 }
 
+/// The search over all spreads gives each spread, in order, the result of its own search. The level caps and CP limits
+/// include cases where only some spreads fit.
+#[test]
+fn all_spreads_get_the_level_of_their_own_search() {
+    check(0x1EE7, 60, |d| {
+        let base = d.pick(&GM.pokemon).base_stats;
+        let floor = d.below(16) as i32;
+        let first = d.below(20);
+        let levels = first..=first + d.below(NUM_CPMS - first);
+        let target_cp = *d.pick(&[10, 60, 500, 1500, 2500, 10000]);
+        let mut found = Vec::new();
+        for_each_highest_level(base, floor, levels.clone(), target_cp, |ivs, level| {
+            found.push((ivs, level));
+        });
+        let own_search = |ivs| {
+            let c = highest_level(base, ivs, levels.clone(), target_cp)?;
+            Some((level_index(c.level).expect("a level"), c.cp))
+        };
+        let want: Vec<_> = iv_spreads(floor)
+            .map(|ivs| (ivs, own_search(ivs)))
+            .collect();
+        match found.iter().zip(&want).find(|(got, want)| got != want) {
+            _ if found.len() != want.len() => Err(format!("{} spreads", found.len())),
+            Some(pair) => Err(format!(
+                "{base:?} in {levels:?} at CP {target_cp}: {pair:?}"
+            )),
+            None => Ok(()),
+        }
+    });
+}
+
 /// A fraction gives the rounded down HP, at least 1, because a start HP of 0 is full HP. The team settings of PvPoke
 /// keep the 0.
 #[test]
