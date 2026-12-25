@@ -7,6 +7,7 @@ use super::overall::{OVERALL_CATEGORIES, OverallResult, build_overall};
 use super::{CUSTOM_CUP, Config, Error, MoveSelectMode, RunOptions, RunResult, run};
 use crate::gamemaster::{
     self, Cup, GameMaster, MoveUsageBlock, OverrideEntry, OverrideSet, RankingEntry, Scenario,
+    override_path, ranking_path,
 };
 use crate::pokemon::MoveUse;
 
@@ -178,11 +179,7 @@ pub fn sources_config(
     let c = gm
         .cup_by_name(cup)
         .ok_or_else(|| Error::UnknownCup(cup.to_string()))?;
-    let alias = c
-        .ranking_alias
-        .as_deref()
-        .filter(|a| !a.is_empty())
-        .unwrap_or(cup);
+    let alias = c.ranking_cup();
     let mut cfg = Config::new(cp, c.clone());
     cfg.exclude_low = Some(c.exclude_low_pokemon);
 
@@ -196,7 +193,7 @@ pub fn sources_config(
     cfg.ranking_data = Some(data);
 
     for (c, p) in [("all", 1500), (cup, cp)] {
-        let path = format!("overrides/{c}/{p}.json");
+        let path = override_path(c, p);
         if let Some(b) = read(&path).map_err(Error::Data)? {
             let pokemon =
                 gamemaster::overrides(&b).map_err(|e| Error::Data(format!("{path}: {e}")))?;
@@ -212,7 +209,7 @@ pub fn sources_config(
 
 /// The path of an overall ranking in the data directory.
 pub fn overall_path(cup: &str, cp: i32) -> String {
-    format!("rankings/{cup}/overall/rankings-{cp}.json")
+    ranking_path(cup, "overall", cp)
 }
 
 /// The entries of an overall ranking file, `None` when it does not exist.

@@ -34,6 +34,15 @@ Set `Battle::policy` to replace the shield, charged move, or stat change decisio
 Read the difficulty levels from PvPoke's `aiArchetypes.json` with `training::parse_archetypes`.
 To control the players yourself, implement `battle::PlayerAi` and run a `battle::RealTimeBattle`.
 
+## Build a Pokémon with your own rules
+
+Use these functions in place of a copy of the formula:
+
+- `pokemon::cp_at` and `pokemon::stats_at` give the CP and the stats of base stats, IVs and a CP multiplier.
+- `pokemon::iv_spreads` and `pokemon::highest_level` give the IV spreads in PvPoke's order and the highest level below a CP limit. `pokemon::for_each_highest_level` gives both for all spreads in one search.
+- `pokemon::select_moveset` selects the fast move and the charged moves of one moveset.
+- `pokemon::set_start_hp_fraction` sets the start HP to a part of the maximum HP, at least 1.
+
 ## Rank a cup
 
 Create a `ranker::Config` with the CP limit and cup.
@@ -55,3 +64,13 @@ The required slugs are `leads`, `closers`, `switches`, `chargers`, and `attacker
 For a custom cup, call `ranker::custom_config` with the overall rankings of PvPoke's `all` and `mega` cups at the same CP.
 The `all` ranking has no Megas. The Megas get their movesets from the `mega` ranking, and all other Pokemon from the `all` ranking.
 PvPoke has no `mega` ranking at CP 500: give `None`.
+
+The overall rows of `ranker::pipeline` look up the cup by its name, as PvPoke does.
+Thus the level cap of a custom cup changes its battles, but not the stats in its overall rows.
+
+## Read the ranking files
+
+- `gamemaster::ranking_path` and `gamemaster::override_path` name the files of a cup. `Cup::ranking_cup` gives the cup name for the path.
+- `ranker::ranking_rows` reads the rows of a file with their matchups, counters and stats.
+- `RankingEntry::trim` keeps only the fields that a ranking run reads. Write the entries with `ranker::encode`.
+- `roster::exclusions` gives every rule that keeps a species out of a cup.

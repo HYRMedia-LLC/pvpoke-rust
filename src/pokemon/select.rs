@@ -199,6 +199,45 @@ pub fn replace_move(
     Ok(())
 }
 
+/// Selects an explicit moveset with `select_move`, which adds a move outside the pools to its pool. No fast move
+/// keeps the fast move, and no charged list keeps the charged moves. The third charged move goes into the extra
+/// slot. A list with fewer than two moves clears slot 1, and the id "none" clears its slot. It does not run
+/// `reset_moves`.
+pub fn select_moveset<S: AsRef<str>>(
+    p: &mut Pokemon,
+    fast: Option<&str>,
+    charged: Option<&[S]>,
+    arena: &Arena,
+) -> Result<(), Error> {
+    if let Some(fast) = fast {
+        select_move(p, MoveSlot::Fast, fast, 0, false, arena)?;
+    }
+    let Some(charged) = charged else {
+        return Ok(());
+    };
+    for (i, id) in charged.iter().enumerate() {
+        select_move(p, MoveSlot::Charged, id.as_ref(), i, false, arena)?;
+    }
+    if charged.len() < 2 {
+        select_move(p, MoveSlot::Charged, "none", 1, false, arena)?;
+    }
+    Ok(())
+}
+
+/// Selects the extra charged move when there is one and the species can use it.
+pub(crate) fn select_extra_move(
+    p: &mut Pokemon,
+    id: Option<impl AsRef<str>>,
+    arena: &Arena,
+) -> Result<(), Error> {
+    match id {
+        Some(id) if p.data.has_third_charged_move() => {
+            select_move(p, MoveSlot::ExtraCharged, id.as_ref(), 2, false, arena)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// `SelectRecommendedMoveset`: the moveset of the first entry of the species in `rankings` (the overall
 /// ranking file that the arena's cup reads, the "all" file for a custom cup): the fast move, the charged moves
 /// (an empty second slot without one) and, for a Pokemon that can use one, the extra charged move; then
@@ -215,20 +254,11 @@ pub fn select_recommended_moveset(
     let Some(r) = rankings.iter().find(|r| r.species_id == p.species_id) else {
         return auto_select_moves(p, 2, arena);
     };
-    let moveset = &r.moveset;
-    if let Some(fast) = moveset.first() {
-        select_move(p, MoveSlot::Fast, fast, 0, false, arena)?;
-    }
-    if let Some(first) = moveset.get(1) {
-        select_move(p, MoveSlot::Charged, first, 0, false, arena)?;
-    }
-    let second = moveset.get(2).map_or("none", String::as_str);
-    select_move(p, MoveSlot::Charged, second, 1, false, arena)?;
-    if let Some(extra) = moveset.get(3)
-        && p.data.has_third_charged_move()
-    {
-        select_move(p, MoveSlot::ExtraCharged, extra, 2, false, arena)?;
-    }
+    let mut ids = r.moveset.iter();
+    let fast = ids.next().map(String::as_str);
+    let charged: Vec<&String> = ids.by_ref().take(2).collect();
+    select_moveset(p, fast, Some(&charged), arena)?;
+    select_extra_move(p, ids.next(), arena)?;
     p.reset_moves(arena);
     p.overall = r.score;
     Ok(())
@@ -247,24 +277,9 @@ pub fn auto_select_moves(p: &mut Pokemon, count: usize, arena: &Arena) -> Result
 
     let smeargle = p.species_id == "smeargle";
     if usage.charged.len() > 1 && count > 1 && !smeargle {
-        select_move(
-            p,
-            MoveSlot::Charged,
-            usage.charged[1].move_id,
-            1,
-            false,
-            arena,
-        )?;
-        if usage.has_extra() && p.data.has_third_charged_move() {
-            select_move(
-                p,
-                MoveSlot::ExtraCharged,
-                usage.extra[0].move_id,
-                2,
-                false,
-                arena,
-            )?;
-        }
+        let second = usage.charged[1].move_id;
+        select_move(p, MoveSlot::Charged, second, 1, false, arena)?;
+        select_extra_move(p, usage.extra.first().map(|u| u.move_id), arena)?;
     } else if smeargle {
         select_move(p, MoveSlot::Charged, "none", 1, false, arena)?;
     }
