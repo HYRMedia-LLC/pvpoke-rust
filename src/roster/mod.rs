@@ -20,6 +20,7 @@ use crate::pokemon::{
     select_move,
 };
 use filter::{passes_filters, reads_move_pools};
+use overrides::apply_override;
 
 /// The options of `filtered_list`.
 #[derive(Clone, Copy, Debug)]
@@ -114,11 +115,11 @@ pub(crate) fn filtered_species<'gm>(
     let selected = species.map(|ids| ids.iter().map(String::as_str).collect::<HashSet<_>>());
     let c = Checks::new(gm, arena, cup, o);
 
-    // The first ranking entry of each species.
-    let mut rank_index: HashMap<&str, usize> = HashMap::new();
-    for (i, r) in o.ranking_data.unwrap_or_default().iter().enumerate() {
-        rank_index.entry(&r.species_id).or_insert(i);
-    }
+    let ranked = (o.ranking_data).map(|list| first_by_species(list, |r| r.species_id.as_str()));
+    let set = (o.overrides.unwrap_or_default().iter())
+        .find(|s| s.league == c.cp && s.cup == c.cup_name)
+        .map_or(&[][..], |s| s.pokemon.as_slice());
+    let overrides = first_by_species(set, |e| e.species_id.as_str());
 
     let mut list = Vec::with_capacity(selected.as_ref().map_or(256, HashSet::len));
     for data in &gm.pokemon {
@@ -136,20 +137,74 @@ pub(crate) fn filtered_species<'gm>(
             continue;
         };
         p.weight_modifier = 1.0;
-        if let Some(rd) = o.ranking_data {
-            match rank_index.get(p.species_id.as_str()) {
-                Some(&i) => select_from_ranking(&mut p, &rd[i], arena)?,
+        if let Some(ranked) = &ranked {
+            match ranked.get(p.species_id.as_str()) {
+                Some(r) => select_from_ranking(&mut p, r, arena)?,
                 None => auto_select_moves(&mut p, 2, arena)
                     .map_err(|e| Error::AutoSelect(p.species_id.clone(), e))?,
             }
         }
-        if let Some(sets) = o.overrides {
-            override_moveset(&mut p, c.cp, c.cup_name, sets, arena)
+        if let Some(entry) = overrides.get(p.species_id.as_str()) {
+            apply_override(&mut p, entry, arena)
                 .map_err(|e| Error::Override(p.species_id.clone(), e))?;
         }
         list.push(p);
     }
     Ok(list)
+}
+
+/// The first item of each species.
+pub(crate) fn first_by_species<T>(items: &[T], id: impl Fn(&T) -> &str) -> HashMap<&str, &T> {
+    let mut index = HashMap::with_capacity(items.len());
+    for item in items {
+        index.entry(id(item)).or_insert(item);
+    }
+    index
+}
+
+/// A rule of `filtered_list` that leaves a Pokemon out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exclusion {
+    /// The Pokemon is not released.
+    Unreleased,
+    /// The game master bans the Pokemon below CP 2500.
+    LeagueBan,
+    /// A second entry of a species, for the cups that use its other moves.
+    Duplicate,
+    /// The stat product is below the floor of the league.
+    StatProduct,
+    /// A Shadow Pokemon that would need a level below 8 at CP 500.
+    ShadowLevel,
+    /// The include and exclude filters of the cup.
+    Filters,
+}
+
+/// Every rule that leaves the species out of `filtered_list` with the same arguments. The list has the species
+/// when there is none.
+pub fn exclusions(
+    gm: &GameMaster,
+    arena: &Arena,
+    cup: Option<&Cup>,
+    o: &ListOptions,
+    species_id: &str,
+) -> Result<Vec<Exclusion>, Error> {
+    let c = Checks::new(gm, arena, cup, o);
+    let p = c.build(species_id)?;
+    let rules = [
+        (Exclusion::Unreleased, !p.data.released),
+        (Exclusion::LeagueBan, c.banned(&p.species_id)),
+        (Exclusion::Duplicate, c.duplicate(p.data)),
+        (Exclusion::StatProduct, !c.has_stat_product(&p)),
+        (Exclusion::ShadowLevel, c.shadow_too_low(&p)),
+        (
+            Exclusion::Filters,
+            !c.passes(p.data, &p.species_id, Some(&p)),
+        ),
+    ];
+    Ok(rules
+        .into_iter()
+        .filter_map(|(rule, excluded)| excluded.then_some(rule))
+        .collect())
 }
 
 /// The checks of the list of one arena and set of cup filters.
@@ -199,23 +254,61 @@ impl<'a, 'gm> Checks<'a, 'gm> {
         {
             return Ok(None);
         }
-        let mut p = Pokemon::new(self.gm, &data.species_id, 0, self.arena).map_err(Error::New)?;
-        p.initialize_at_cp(self.arena).map_err(Error::New)?;
-        let keep = (self.low_stat || meets_stat_product(&p, self.cp, self.min_stats))
-            // Shadows that cannot reach a low enough level are banned from Little Cup.
-            && !(self.cp == 500 && p.data.has_tag("shadow") && p.level < 8.0)
-            && (!self.pool_filters
-                || passes_filters(p.data, &p.species_id, Some(&p), self.cp, &self.filters));
+        let p = self.build(&data.species_id)?;
+        let keep = self.has_stat_product(&p)
+            && !self.shadow_too_low(&p)
+            && (!self.pool_filters || self.passes(p.data, &p.species_id, Some(&p)));
         Ok(keep.then_some(p))
+    }
+
+    /// The Pokemon of an entry at the CP and the level cap of the arena.
+    fn build(&self, species_id: &str) -> Result<Pokemon<'gm>, Error> {
+        let mut p = Pokemon::new(self.gm, species_id, 0, self.arena).map_err(Error::New)?;
+        p.initialize_at_cp(self.arena).map_err(Error::New)?;
+        Ok(p)
     }
 
     /// The checks that read only the gamemaster entry. False when the entry fails one of them.
     fn may_keep(&self, d: &PokemonData, id: &str) -> bool {
-        entry_allowed(self.gm, d, id, self.cp, self.cup_name)
-            && (self.pool_filters || passes_filters(d, id, None, self.cp, &self.filters))
+        d.released
+            && !self.banned(id)
+            && !self.duplicate(d)
+            && (self.pool_filters || self.passes(d, id, None))
             && (self.low_stat
                 || stat_exempt(&d.tags, self.cp)
                 || max_stat_product(d) >= self.min_stats)
+    }
+
+    fn banned(&self, id: &str) -> bool {
+        self.cp < 2500 && self.gm.great_league_ineligible.iter().any(|g| g == id)
+    }
+
+    /// Whether the entry is a duplicate that this league and cup do not use.
+    fn duplicate(&self, d: &PokemonData) -> bool {
+        let cup_with = |cups: &[&str]| self.cp == 1500 && cups.contains(&self.cup_name);
+        let great = d.has_tag("duplicate1500");
+        match self.gm.rules {
+            Rules::PvPoke => {
+                d.has_tag("duplicateeuic") && self.cup_name != "euic2027"
+                    || great && !cup_with(&["all", "retro"])
+            }
+            Rules::PvPRank => great && !cup_with(&["all", "retro", "halloween"]),
+        }
+    }
+
+    /// Whether p has the stat product of the league or a tag that exempts it, or the cup does not ask for it.
+    fn has_stat_product(&self, p: &Pokemon) -> bool {
+        let stats = f64::from(p.stats.hp) * p.stats.atk * p.stats.def / STAT_DIVISOR;
+        self.low_stat || stats >= self.min_stats || stat_exempt(&p.data.tags, self.cp)
+    }
+
+    /// Shadows that cannot reach a low enough level are banned from Little Cup.
+    fn shadow_too_low(&self, p: &Pokemon) -> bool {
+        self.cp == 500 && p.data.has_tag("shadow") && p.level < 8.0
+    }
+
+    fn passes(&self, d: &PokemonData, id: &str, p: Option<&Pokemon>) -> bool {
+        passes_filters(d, id, p, self.cp, &self.filters)
     }
 }
 
@@ -256,12 +349,6 @@ fn stat_exempt(tags: &[String], cp: i32) -> bool {
         || has("mega")
 }
 
-/// Whether p has a stat product of at least `min_stats` or a tag that exempts it at CP cp.
-fn meets_stat_product(p: &Pokemon, cp: i32, min_stats: f64) -> bool {
-    let stats = f64::from(p.stats.hp) * p.stats.atk * p.stats.def / STAT_DIVISOR;
-    stats >= min_stats || stat_exempt(&p.data.tags, cp)
-}
-
 /// The highest stat product of a Pokemon that `new` and `initialize(true)` build from d, in every league: the
 /// stat product at the highest CP multiplier with the highest IV of d. It is +inf for an entry with a base stat
 /// that is negative or NaN or with a negative default IV.
@@ -281,24 +368,4 @@ fn max_stat_product(d: &PokemonData) -> f64 {
     let cpm = CPMS[NUM_CPMS - 1];
     let hp = (cpm * (s.hp + iv)).floor().max(10.0);
     hp * (cpm * (s.atk + iv)) * (cpm * (s.def + iv)) / STAT_DIVISOR
-}
-
-/// Check release status, Great League eligibility and cup-specific duplicates.
-fn entry_allowed(gm: &GameMaster, d: &PokemonData, id: &str, cp: i32, cup_name: &str) -> bool {
-    if !d.released {
-        return false;
-    }
-    if cp < 2500 && gm.great_league_ineligible.iter().any(|g| g == id) {
-        return false;
-    }
-    let duplicate1500 = d.has_tag("duplicate1500");
-    match gm.rules {
-        Rules::PvPoke => {
-            (!d.has_tag("duplicateeuic") || cup_name == "euic2027")
-                && (!duplicate1500 || cp == 1500 && matches!(cup_name, "all" | "retro"))
-        }
-        Rules::PvPRank => {
-            !duplicate1500 || cp == 1500 && matches!(cup_name, "all" | "retro" | "halloween")
-        }
-    }
 }

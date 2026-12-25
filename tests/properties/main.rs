@@ -4,6 +4,7 @@ mod draws;
 mod ivs;
 mod movesets;
 mod names;
+mod roster;
 
 use std::sync::LazyLock;
 

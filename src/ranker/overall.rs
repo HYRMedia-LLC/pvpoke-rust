@@ -1,13 +1,16 @@
 //! Overall and consistency rankings.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
 use super::Error;
 use super::output::{MatchupOut, MovesOut, Moveset, RankEntry};
 use super::score::max_nan;
-use crate::gamemaster::{DEFAULT_LEVEL_CAP, GameMaster, OverrideSet};
+use crate::gamemaster::{DEFAULT_LEVEL_CAP, GameMaster, OverrideEntry, OverrideSet};
 use crate::order::cmp_f64;
 use crate::pokemon::{Arena, MoveSlot, MoveUse, Pokemon, calculate_consistency, select_move};
+use crate::roster::first_by_species;
 
 /// The five scenario rankings the overall ranking reads, in its order.
 pub const OVERALL_CATEGORIES: [&str; 5] = ["leads", "closers", "switches", "chargers", "attackers"];
@@ -79,14 +82,15 @@ pub fn build_overall<'gm>(
         .cup_by_name(cup_name)
         .ok_or_else(|| Error::UnknownCup(cup_name.to_string()))?;
     let arena = Arena::new(cp, cup.own_level_cap().unwrap_or(DEFAULT_LEVEL_CAP));
-    let cup_overrides = overrides
-        .iter()
-        .rfind(|o| o.league == cp && o.cup == cup.name);
+    let set = (overrides.iter())
+        .rfind(|o| o.league == cp && o.cup == cup.name)
+        .map_or(&[][..], |o| o.pokemon.as_slice());
+    let cup_overrides = first_by_species(set, |e| e.species_id.as_str());
 
     let (rows, scores) = merge_categories(categories)?;
     let mut built = Vec::with_capacity(rows.len());
     for (row, s) in rows.into_iter().zip(scores) {
-        built.push(final_overall(gm, &arena, cup_overrides, row, s)?);
+        built.push(final_overall(gm, &arena, &cup_overrides, row, s)?);
     }
 
     // The overall file, best to worst.
@@ -171,7 +175,7 @@ fn row_of<'gm>(e: &RankEntry<'gm>) -> OverallEntry<'gm> {
 fn final_overall<'gm>(
     gm: &'gm GameMaster,
     arena: &Arena,
-    cup_overrides: Option<&OverrideSet>,
+    cup_overrides: &HashMap<&str, &OverrideEntry>,
     mut row: OverallEntry<'gm>,
     scores: [Option<f64>; 5],
 ) -> Result<(OverallEntry<'gm>, f64), Error> {
@@ -181,7 +185,7 @@ fn final_overall<'gm>(
     let mut score = overall_score(scores.map(|s| s.unwrap_or(0.0)), consistency);
 
     // The editor's score and notes, if any.
-    if let Some(o) = cup_overrides.and_then(|s| s.find(&p.species_id)) {
+    if let Some(o) = cup_overrides.get(p.species_id.as_str()) {
         if let Some(e) = o.editor_score.filter(|&e| e != 0.0) {
             row.editor_score = Some(e);
             score = score * OVERALL_EDITOR_OWN + e * OVERALL_EDITOR_WT;
