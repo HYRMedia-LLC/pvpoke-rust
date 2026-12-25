@@ -39,9 +39,10 @@ pub use ivs::{
 pub use moves::{BuffTarget, Move, MoveId, MoveTags};
 pub use new::legacy_moves;
 pub(crate) use reset::reset_for_battle_cached;
+pub(crate) use select::select_extra_move;
 pub use select::{
     add_new_move, auto_select_moves, check_moves, knows_move, knows_move_type, remove_move,
-    replace_move, select_move, select_recommended_moveset,
+    replace_move, select_move, select_moveset, select_recommended_moveset,
 };
 pub use shadow::set_shadow_type;
 pub use slots::{ActiveMoves, ChargedSlots};

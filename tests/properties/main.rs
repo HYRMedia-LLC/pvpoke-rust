@@ -2,6 +2,7 @@
 
 mod draws;
 mod ivs;
+mod movesets;
 mod names;
 
 use std::sync::LazyLock;

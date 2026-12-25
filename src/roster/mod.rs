@@ -16,7 +16,8 @@ pub use overrides::override_moveset;
 
 use crate::gamemaster::{Cup, Filter, GameMaster, OverrideSet, PokemonData, RankingEntry, Rules};
 use crate::pokemon::{
-    self, Arena, CPMS, MoveSlot, NUM_CPMS, Pokemon, auto_select_moves, select_move,
+    self, Arena, CPMS, MoveSlot, NUM_CPMS, Pokemon, auto_select_moves, select_extra_move,
+    select_move,
 };
 use filter::{passes_filters, reads_move_pools};
 
@@ -225,21 +226,15 @@ fn select_from_ranking(p: &mut Pokemon, r: &RankingEntry, arena: &Arena) -> Resu
     let (Some(fast), Some(charged)) = (u.fast_moves.first(), u.charged_moves.first()) else {
         return Err(Error::NoRankingMoves(p.species_id.clone()));
     };
-    let select = |p: &mut Pokemon, slot, id: &str, index| {
-        select_move(p, slot, id, index, false, arena)
-            .map_err(|e| Error::Ranking(p.species_id.clone(), e))
+    let mut select = || {
+        select_move(p, MoveSlot::Fast, &fast.move_id, 0, false, arena)?;
+        select_move(p, MoveSlot::Charged, &charged.move_id, 0, false, arena)?;
+        if let Some(second) = u.charged_moves.get(1) {
+            select_move(p, MoveSlot::Charged, &second.move_id, 1, false, arena)?;
+        }
+        select_extra_move(p, u.extra_charged_moves.first().map(|m| &m.move_id), arena)
     };
-    select(p, MoveSlot::Fast, &fast.move_id, 0)?;
-    select(p, MoveSlot::Charged, &charged.move_id, 0)?;
-    if let Some(second) = u.charged_moves.get(1) {
-        select(p, MoveSlot::Charged, &second.move_id, 1)?;
-    }
-    if let Some(extra) = u.extra_charged_moves.first()
-        && p.data.has_third_charged_move()
-    {
-        select(p, MoveSlot::ExtraCharged, &extra.move_id, 2)?;
-    }
-    Ok(())
+    select().map_err(|e| Error::Ranking(p.species_id.clone(), e))
 }
 
 /// The stat product floor of the league of CP cp.

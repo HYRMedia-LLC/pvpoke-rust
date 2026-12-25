@@ -17,6 +17,10 @@ impl Draws {
     pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len())]
     }
+
+    pub fn flag(&mut self) -> bool {
+        self.below(2) == 1
+    }
 }
 
 /// SplitMix64.
