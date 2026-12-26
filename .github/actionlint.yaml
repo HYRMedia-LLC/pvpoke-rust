@@ -1,5 +1,0 @@
-# The labels of the Blacksmith runners. actionlint knows only the labels of GitHub.
-self-hosted-runner:
-  labels:
-    - blacksmith-2vcpu-ubuntu-2604
-    - blacksmith-8vcpu-ubuntu-2604
