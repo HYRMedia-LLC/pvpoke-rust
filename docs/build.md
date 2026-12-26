@@ -44,7 +44,7 @@ Clippy rejects a function with more than 100 lines or a cognitive complexity abo
 [methods.sh](../scripts/lint/methods.sh) rejects a type with more than 25 methods, not counting trait implementations.
 Split a function or type over a limit by the jobs that it does. Do not raise a limit.
 [exceptions.sh](../scripts/lint/exceptions.sh) rejects `allow` and `expect` attributes. Fix the finding instead.
-If you change a script in `scripts/lint`, run its test in the same folder.
+If you change a script in `scripts/lint` or `scripts/ci`, run its test in the same folder.
 
 CI also checks the shell scripts, workflows, crates and document links.
 Install [ShellCheck](https://www.shellcheck.net/), [shfmt](https://github.com/mvdan/sh), [actionlint](https://github.com/rhysd/actionlint), [zizmor](https://docs.zizmor.sh/), [cargo-deny](https://embarkstudios.github.io/cargo-deny/) and [lychee](https://lychee.cli.rs/) to run these checks.
