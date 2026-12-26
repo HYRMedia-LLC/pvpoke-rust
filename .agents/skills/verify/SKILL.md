@@ -12,7 +12,8 @@ The product is a library. Its user is a Rust program that calls the public API, 
 Run commands at the repository root with Git, Bash, jq and the [Rust toolchain](../../../rust-toolchain.toml).
 `drive-api.sh` also needs [Node.js](https://nodejs.org/) and `shasum`. It uses the Node.js on `PATH`.
 
-There is no server. Each script builds its programs in a new directory, runs them and stops. Cargo can download
+There is no server. Each script builds its programs in a new directory, runs them and stops. With `CARGO_TARGET_DIR` set,
+`scripts/verify.sh` builds in that directory and keeps it. CI does this to reuse the compiled dependencies. Cargo can download
 dependencies on the first build.
 
 - `scripts/verify.sh` runs the tests, then builds the [battle example](../../../examples/battle.rs) and runs it in an

@@ -22,18 +22,31 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # The toolchain and the compiled dependencies. They change only with these files.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.rustup/toolchains/[0-9]*
+            ~/.cargo/registry
+            target
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', '.github/workflows/ci.yml') }}
       - run: rustup toolchain install
-      # Each command that compiles has its own target directory or profile, so no build waits for another one.
+      # Clippy has its own target directory, so it does not wait for the build of the tests.
       - name: Run the checks at the same time
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
         run: |
           scripts/ci/parallel.sh <<'COMMANDS'
+          scripts/verify.sh
+          CARGO_TARGET_DIR=target/clippy cargo clippy --locked --all-targets -- -D warnings && CARGO_TARGET_DIR=target/clippy RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps
           cargo fmt --all --check
-          cargo clippy --locked --all-targets -- -D warnings && RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps
           scripts/lint/methods_test.sh && scripts/lint/methods.sh
           scripts/lint/exceptions_test.sh && scripts/lint/exceptions.sh
-          scripts/verify.sh
-          cargo build --release --locked
           COMMANDS
+      - name: Keep only the dependencies for the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clean --package pvpoke-rust && cargo clean --package pvpoke-rust --target-dir target/clippy && cargo clean --doc --target-dir target/clippy
 
   lint:
     name: Scripts, workflows, crates and links
@@ -43,18 +56,28 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # The toolchain and the compiled dependencies. They change only with these files.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.rustup/toolchains/[0-9]*
+            ~/.cargo/registry
+            target
+          key: lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', '.github/workflows/ci.yml') }}
+      - run: rustup toolchain install
       # With this file in place, install-action removes the package with apt first, which takes 4 seconds.
       - run: sudo rm -f /usr/bin/shellcheck
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-deny@0.22.3,shellcheck@0.12.0,shfmt@3.15.0,zizmor@1.33.1
-      # These commands only read the checkout. cargo-deny does not compile, so the Rust version of the image is enough.
+      # The release build runs here, because the Rust job already uses all of its CPUs. No other command writes files.
       - name: Run the checks at the same time
         env:
           GH_TOKEN: ${{ github.token }}
-          RUSTUP_TOOLCHAIN: stable
         run: |
           scripts/ci/parallel.sh <<'COMMANDS'
+          cargo build --release --locked
           scripts/ci/parallel_test.sh
           scripts/lint/shell.sh
           zizmor --persona=auditor --no-config .github
@@ -62,6 +85,9 @@ jobs:
           cargo deny --locked check
           docker run --rm --volume "$PWD:/repo:ro" --workdir /repo lycheeverse/lychee:0.24.2@sha256:e2d19e57cf6ab037026f20b8e449a1f30d9d7f81eef4194763aab2eab20bd28d --offline --include-fragments --no-progress README.md docs .agents
           COMMANDS
+      - name: Keep only the dependencies for the cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo clean --package pvpoke-rust --release
 
   # This job reads the live PvPoke repository, so it is not a required check.
   sync:
