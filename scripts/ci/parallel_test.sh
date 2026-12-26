@@ -23,6 +23,7 @@ expect 'the last command fails' 1 '::error::exit 4: exit 4' $'echo first\nexit 4
 expect 'the output of a command that fails' 1 $'\nthe cause\n' 'echo the cause >&2; false'
 expect 'a command that a signal stops' 1 '::error::exit 137' $'kill -9 $$\ntrue'
 expect 'a part of a pipe fails' 1 '::error::exit 1' 'false | cat'
+expect 'the first part of a list fails' 1 '::error::exit 1' 'false && echo last'
 expect 'no commands' 2 'No commands' ''
 if printf 'true\nfalse' | "${parallel}" >/dev/null; then
   echo 'FAIL a last line without a line end' >&2
