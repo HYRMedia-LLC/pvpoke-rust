@@ -251,7 +251,7 @@ impl std::error::Error for Error {}
 #[derive(Clone, Debug)]
 pub struct Pokemon<'gm> {
     /// The gamemaster the Pokemon was built from.
-    gm: &'gm GameMaster,
+    pub(crate) gm: &'gm GameMaster,
     /// The gamemaster entry of the species.
     pub data: &'gm PokemonData,
     /// The entries of the forms the Pokemon can change to (the species first), so a form change does not look

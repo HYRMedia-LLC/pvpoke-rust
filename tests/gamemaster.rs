@@ -151,3 +151,30 @@ fn a_fast_move_needs_a_positive_cooldown() {
     assert!(parse("VINE_WHIP", Some(500)).is_empty());
     assert!(parse("FRENZY_PLANT", None).is_empty());
 }
+
+/// A ranking lists the moves of an override, so an id that no battle can use must stop the run.
+#[test]
+fn a_ranking_does_not_list_an_unknown_override_move() {
+    use pvpoke_rust::gamemaster::{OverrideSet, overrides};
+    use pvpoke_rust::ranker::{RunOptions, run};
+
+    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"), Rules::PvPoke).unwrap();
+    let moveset = |fast: &str| {
+        let mut cfg = Config::new(1500, gm.cup_by_name("all").unwrap().clone());
+        cfg.ranking_data = Some(Vec::new());
+        cfg.species = Some(["swampert", "venusaur"].map(String::from).into());
+        let json = format!(r#"[{{"speciesId":"swampert","fastMove":"{fast}"}}]"#);
+        cfg.overrides = vec![OverrideSet {
+            league: 1500,
+            cup: "all".into(),
+            pokemon: overrides(json.as_bytes()).unwrap(),
+        }];
+        let result = run(&gm, &cfg, RunOptions::default()).map_err(|e| e.to_string())?;
+        let rows = &result.scenarios[0].entries;
+        let row = rows.iter().find(|e| e.species_id == "swampert").unwrap();
+        Ok::<_, String>(row.moveset.ids[0].clone())
+    };
+    assert_eq!(moveset("WATER_GUN").as_deref(), Ok("WATER_GUN"));
+    let error = moveset("MUD_SHOTT").unwrap_err();
+    assert!(error.contains("override swampert"), "{error}");
+}

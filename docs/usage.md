@@ -51,6 +51,7 @@ The example limits `species` to Venusaur and Charizard and selects the `closers`
 The ranker builds the roster and selects moves only for the specified species.
 It ignores errors in ranking entries for other species.
 The two ratings apply only to this pair.
+An override with a move ID that the game master does not have is an error.
 Set `ranking_data` to `Some(Vec::new())` to select moves without a previous ranking.
 The default mode requires this field. Use `gamemaster::rankings` to read an existing ranking instead.
 
