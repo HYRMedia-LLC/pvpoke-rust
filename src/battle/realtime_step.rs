@@ -321,10 +321,10 @@ impl RealTimeBattle {
     }
 
     /// `processSwitch`: the switch of list Pokemon p to team member n of its side. A living Pokemon that switches
-    /// out starts its player's switch timer, loses its stat stages, keeps its HP and energy as start values and
-    /// goes back to its original form (a form change that resets on a switch). After a faint the opponent gets a
-    /// 500 ms cooldown. The new Pokemon enters through `set_new_pokemon`. A team index outside the
-    /// team does nothing.
+    /// out starts its player's switch timer, loses its stat stages except the native ones of its form, keeps its
+    /// HP and energy as start values and goes back to its original form (a form change that resets on a switch).
+    /// After a faint the opponent gets a 500 ms cooldown. The new Pokemon enters through `set_new_pokemon`. A team
+    /// index outside the team does nothing.
     fn process_switch<'gm, A: PlayerAi<'gm>>(
         &mut self,
         pk: &mut [Pokemon<'gm>],
@@ -352,6 +352,8 @@ impl RealTimeBattle {
                 let original = q.original_form_id;
                 let arena = self.battle.arena(pk, p);
                 pk[p].change_form(original, &arena).map_err(Error::from)?;
+            } else {
+                q.apply_stat_buffs(q.native_stat_buffs);
             }
         } else {
             pk[o].cooldown = TURN_MS;

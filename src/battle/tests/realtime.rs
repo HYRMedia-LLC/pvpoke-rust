@@ -398,3 +398,25 @@ fn player() {
     pk[0].hp = 0;
     assert_eq!(p.remaining_pokemon(&pk), 1);
 }
+
+/// A busted Mimikyu keeps the native stat stages of its form on the bench, and it returns with them one time.
+#[test]
+fn a_busted_mimikyu_keeps_its_native_stages_on_the_bench() {
+    let mut ai = Script {
+        switch_at: [Some((4, 1)), None],
+        ..Script::default()
+    };
+    let (mut b, mut pk) = start([&["mimikyu", "registeel"], &["lanturn"]], &mut ai);
+    b.run_until(&mut pk, 5000, &mut ai).unwrap();
+    let arena = b.battle.arena(&pk, 0);
+    pk[0].change_form("mimikyu_busted", &arena).unwrap();
+    pk[0].apply_stat_buffs([2, -2]);
+    b.run_until(&mut pk, 7000, &mut ai).unwrap();
+    assert_eq!(b.battle.slot(0), 1);
+    assert_eq!(
+        (pk[0].stat_buffs, pk[0].start_stat_buffs),
+        ([0, -1], [0, 0])
+    );
+    b.set_new_pokemon(&mut pk, 0, 0, &mut ai).unwrap();
+    assert_eq!(pk[0].stat_buffs, [0, -1]);
+}

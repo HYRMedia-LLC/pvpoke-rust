@@ -293,8 +293,9 @@ pub struct Pokemon<'gm> {
     pub damage_window: i32,
     pub shields: i32,
     pub starting_shields: i32,
-    /// Attack and defense stages.
+    /// Attack and defense stages, with the native stages of the active form.
     pub stat_buffs: [i32; 2],
+    /// The stages before a reset adds the native ones.
     pub start_stat_buffs: [i32; 2],
     pub native_stat_buffs: [i32; 2],
 

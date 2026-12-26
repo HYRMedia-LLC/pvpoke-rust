@@ -8,8 +8,8 @@ impl Pokemon<'_> {
     /// `Reset`: the battle state from the start values before a battle (or a switch): HP, energy, cooldown,
     /// shields and stat stages come from their start values, the damage window and faint source are cleared. A
     /// Pokemon with a form change goes back to its start form, unless this is a switch and the form keeps its
-    /// state on a switch (Mimikyu). Then the native stat stages are added and the moves are reset. The error is
-    /// `change_form`'s; the fields set before it stay.
+    /// state on a switch (Mimikyu). The native stat stages of the form are added one time, and the moves are
+    /// reset. The error is `change_form`'s; the fields set before it stay.
     pub fn reset(&mut self, is_switch: bool, arena: &Arena) -> Result<(), Error> {
         reset_state(self, is_switch, true, arena)
     }
@@ -98,10 +98,11 @@ fn reset_state(p: &mut Pokemon, is_switch: bool, pools: bool, arena: &Arena) -> 
     if p.form_change
         .is_some_and(|fc| fc.reset_on_switch || !is_switch)
     {
+        // It adds the native stat stages of the form.
         p.change_form(p.start_form_id.unwrap_or(""), arena)?;
+    } else {
+        p.apply_stat_buffs(p.native_stat_buffs);
     }
-
-    p.apply_stat_buffs(p.native_stat_buffs);
     reset_move_values(p, pools, arena);
     Ok(())
 }
