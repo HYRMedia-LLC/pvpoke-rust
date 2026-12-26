@@ -25,7 +25,9 @@ proof=$(mktemp -d "${git_dir}/verify.XXXXXX")
 echo "Evidence: ${proof}"
 mkdir "${proof}/run"
 trap 'rm -rf "$proof/target"; rmdir "$proof/run" 2>/dev/null || true' EXIT
-export CARGO_TARGET_DIR="${proof}/target"
+# CI sets CARGO_TARGET_DIR to reuse the compiled dependencies. Without it, each run compiles in a new directory.
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-${proof}/target}"
+[[ ${CARGO_TARGET_DIR} == /* ]] || CARGO_TARGET_DIR="${root}/${CARGO_TARGET_DIR}"
 cp data/SOURCE.json "${proof}/"
 
 (
@@ -42,7 +44,7 @@ grep -Fxq 'test battle::dp_queue::tests::bounded_queue_order ... ok' "${proof}/t
   cargo build --locked --example battle
 ) 2>&1 | tee "${proof}/build.log"
 code=0
-(cd "${proof}/run" && set -x && "${proof}/target/debug/examples/battle") >"${proof}/stdout" 2>"${proof}/trace" || code=$?
+(cd "${proof}/run" && set -x && "${CARGO_TARGET_DIR}/debug/examples/battle") >"${proof}/stdout" 2>"${proof}/trace" || code=$?
 echo "${code}" >"${proof}/exit"
 ls -A "${proof}/run" >"${proof}/files"
 cat "${proof}/stdout"
