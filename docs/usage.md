@@ -9,6 +9,7 @@ Keep the game master alive while the Pokémon and ranking results borrow its dat
 Use `cup_by_name` to select a cup.
 The example loads the [full game master](../data/gamemaster.json) and selects the `all` cup.
 Include the move ID `YAWN` in the game master. The move usage calculation uses it as a baseline.
+Give a positive `cooldown` to each move with an `energyGain`. `GameMaster::parse` rejects a fast move without one.
 
 PvPRank uses the same method with two differences.
 Pass `Rules::PvPRank` to reproduce the [PvPRank rankings](https://pvprank.win/rankings).
@@ -50,6 +51,7 @@ The example limits `species` to Venusaur and Charizard and selects the `closers`
 The ranker builds the roster and selects moves only for the specified species.
 It ignores errors in ranking entries for other species.
 The two ratings apply only to this pair.
+An override with a move ID that the game master does not have is an error.
 Set `ranking_data` to `Some(Vec::new())` to select moves without a previous ranking.
 The default mode requires this field. Use `gamemaster::rankings` to read an existing ranking instead.
 

@@ -65,10 +65,11 @@ impl Ai<'_> {
     ///
     /// The scenario battle is a new `Battle` (CP 1500, level cap 50, in every league) that the AI reuses, with
     /// the random source of the live battle `b`, so the chance buff rolls of its moves draw from the battle's
-    /// stream. After the call the start values hold the state of the call (the start form is the original form
-    /// for a Pokemon with a form change), `bait_shields` keeps the scenario value, `farm_energy` is false, and both
-    /// Pokemon stay attached to the scenario battle (its level cap, its slots) until a live battle attaches them
-    /// again when the AI decides an action.
+    /// stream. After the call the start values hold the state of the call (the start stages without the native
+    /// stages of the form, and the original form as the start form of a Pokemon with a form change),
+    /// `bait_shields` keeps the scenario value, `farm_energy` is false, and both Pokemon stay attached to the
+    /// scenario battle (its level cap, its slots) until a live battle attaches them again when the AI decides an
+    /// action.
     pub fn run_scenario(
         &mut self,
         b: &mut Battle,
@@ -84,7 +85,8 @@ impl Ai<'_> {
             }
             p.start_hp = p.hp;
             p.start_energy = p.energy;
-            p.start_stat_buffs = p.stat_buffs;
+            // The live stages contain the native stages of the form, which every reset adds.
+            p.start_stat_buffs = [0, 1].map(|k| p.stat_buffs[k] - p.native_stat_buffs[k]);
             p.start_cooldown = p.cooldown;
             p.starting_shields = p.shields;
             p.start_form_id = Some(p.active_form_id);
@@ -157,6 +159,9 @@ impl Ai<'_> {
             p.farm_energy = false;
             if p.form_change.is_some() {
                 p.start_form_id = Some(p.original_form_id);
+                // Without the native stages of the form, a start stage can be above the cap.
+                let max = p.gm.settings.max_buff_stages;
+                p.start_stat_buffs = p.start_stat_buffs.map(|s| s.max(-max).min(max));
             }
         }
         Ok(Scenario {

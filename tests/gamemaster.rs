@@ -123,3 +123,58 @@ fn multi_attack_has_the_first_type_of_its_pokemon() {
     // PvPoke changes only the moves of the species. A custom Multi-Attack stays Normal.
     assert_eq!(multi_attack("charizard"), (Type::Normal, 75));
 }
+
+/// A battle divides by the cooldown of a fast move, so the game master must give one. A charged move has no use for it.
+#[test]
+fn a_fast_move_needs_a_positive_cooldown() {
+    use pvpoke_rust::gamemaster::Error;
+    use serde_json::{Value, json};
+
+    let data: Value = serde_json::from_slice(include_bytes!("../data/gamemaster.json")).unwrap();
+    let parse = |id: &str, cooldown: Option<i32>| {
+        let mut data = data.clone();
+        let moves = data["moves"].as_array_mut().unwrap();
+        let entry = moves.iter_mut().find(|m| m["moveId"] == id).unwrap();
+        match cooldown {
+            Some(ms) => entry["cooldown"] = json!(ms),
+            None => drop(entry.as_object_mut().unwrap().remove("cooldown")),
+        }
+        match GameMaster::parse(&serde_json::to_vec(&data).unwrap(), Rules::PvPoke) {
+            Ok(_) => Vec::new(),
+            Err(Error::Invalid(problems)) => problems,
+            Err(e) => panic!("{e}"),
+        }
+    };
+    let problem = |ms| format!("move VINE_WHIP: a fast move needs a positive cooldown, not {ms}");
+    assert_eq!(parse("VINE_WHIP", None), [problem(0)]);
+    assert_eq!(parse("VINE_WHIP", Some(-500)), [problem(-500)]);
+    assert!(parse("VINE_WHIP", Some(500)).is_empty());
+    assert!(parse("FRENZY_PLANT", None).is_empty());
+}
+
+/// A ranking lists the moves of an override, so an id that no battle can use must stop the run.
+#[test]
+fn a_ranking_does_not_list_an_unknown_override_move() {
+    use pvpoke_rust::gamemaster::{OverrideSet, overrides};
+    use pvpoke_rust::ranker::{RunOptions, run};
+
+    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"), Rules::PvPoke).unwrap();
+    let moveset = |fast: &str| {
+        let mut cfg = Config::new(1500, gm.cup_by_name("all").unwrap().clone());
+        cfg.ranking_data = Some(Vec::new());
+        cfg.species = Some(["swampert", "venusaur"].map(String::from).into());
+        let json = format!(r#"[{{"speciesId":"swampert","fastMove":"{fast}"}}]"#);
+        cfg.overrides = vec![OverrideSet {
+            league: 1500,
+            cup: "all".into(),
+            pokemon: overrides(json.as_bytes()).unwrap(),
+        }];
+        let result = run(&gm, &cfg, RunOptions::default()).map_err(|e| e.to_string())?;
+        let rows = &result.scenarios[0].entries;
+        let row = rows.iter().find(|e| e.species_id == "swampert").unwrap();
+        Ok::<_, String>(row.moveset.ids[0].clone())
+    };
+    assert_eq!(moveset("WATER_GUN").as_deref(), Ok("WATER_GUN"));
+    let error = moveset("MUD_SHOTT").unwrap_err();
+    assert!(error.contains("override swampert"), "{error}");
+}
