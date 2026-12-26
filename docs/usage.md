@@ -9,6 +9,7 @@ Keep the game master alive while the Pokémon and ranking results borrow its dat
 Use `cup_by_name` to select a cup.
 The example loads the [full game master](../data/gamemaster.json) and selects the `all` cup.
 Include the move ID `YAWN` in the game master. The move usage calculation uses it as a baseline.
+Give a positive `cooldown` to each move with an `energyGain`. `GameMaster::parse` rejects a fast move without one.
 
 PvPRank uses the same method with two differences.
 Pass `Rules::PvPRank` to reproduce the [PvPRank rankings](https://pvprank.win/rankings).
