@@ -42,7 +42,9 @@ jobs:
           scripts/sync-gamemaster.sh "$UPSTREAM_SHA"
           if git diff --quiet -- data/gamemaster.json; then exit 0; fi
           sha=$(jq -er .commit data/SOURCE.json)
-          prs=$(gh pr list --state all --head "sync/gamemaster-${sha:0:12}" --json number --jq length)
+          # The name has the blob of the data, so a later commit with the same data opens no second pull request.
+          blob=$(jq -er .blob data/SOURCE.json)
+          prs=$(gh pr list --state all --head "sync/gamemaster-${blob:0:12}" --json number --jq length)
           if [[ "$prs" == 0 ]]; then echo "sha=$sha" >> "$GITHUB_OUTPUT"; fi
       - id: checks
         if: steps.update.outputs.sha != ''
@@ -80,14 +82,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          branch="sync/gamemaster-${SHA:0:12}"
+          blob=$(jq -er .blob data/SOURCE.json)
+          branch="sync/gamemaster-${blob:0:12}"
           old=$(git show HEAD^:data/SOURCE.json | jq -er .commit)
           gh auth setup-git
-          # Retry a failed PR creation only if the remote branch still has the same files.
+          # Retry a failed PR creation only if the remote branch still has the same data. main can have moved.
           remote=$(git ls-remote origin "refs/heads/$branch")
           if [[ -n "$remote" ]]; then
             git fetch --depth=1 origin "refs/heads/$branch"
-            git diff --exit-code --quiet HEAD FETCH_HEAD
+            git diff --exit-code --quiet HEAD FETCH_HEAD -- data/gamemaster.json
           else
             git push origin "HEAD:refs/heads/$branch"
           fi

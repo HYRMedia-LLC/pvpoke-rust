@@ -178,3 +178,44 @@ fn a_ranking_does_not_list_an_unknown_override_move() {
     let error = moveset("MUD_SHOTT").unwrap_err();
     assert!(error.contains("override swampert"), "{error}");
 }
+
+/// The engine reads an unknown value with no error and then ignores it. New data must not have one.
+#[test]
+fn the_engine_knows_the_filters_and_the_form_changes_of_the_data() {
+    use pvpoke_rust::gamemaster::{FilterType, FormChangeEffect, Trigger};
+
+    let gm = GameMaster::parse(include_bytes!("../data/gamemaster.json"), Rules::PvPoke).unwrap();
+    for cup in &gm.cups {
+        for f in cup.include.iter().chain(&cup.exclude) {
+            assert_ne!(f.filter_type, FilterType::Other, "cup {}", cup.name);
+        }
+    }
+    for p in &gm.pokemon {
+        if let Some(change) = &p.form_change {
+            assert_ne!(change.trigger, Trigger::Other, "{}", p.species_id);
+            assert_ne!(
+                change.effect,
+                Some(FormChangeEffect::Other),
+                "{}",
+                p.species_id
+            );
+        }
+    }
+}
+
+/// PvPoke compares the values of a dex filter as numbers, also when they are text.
+#[test]
+fn a_dex_filter_reads_text_as_numbers() {
+    use pvpoke_rust::gamemaster::Filter;
+
+    let filter = |values: &str| -> Filter {
+        serde_json::from_str(&format!(r#"{{"filterType":"dex","values":{values}}}"#)).unwrap()
+    };
+    assert_eq!(
+        filter(r#"["1", 151, 252, "386"]"#),
+        filter("[1, 151, 252, 386]")
+    );
+    let bad = filter(r#"["x", 151, 252, 386]"#);
+    assert!(bad.numbers[0].is_nan());
+    assert_eq!(bad.numbers[1..], [151.0, 252.0, 386.0]);
+}

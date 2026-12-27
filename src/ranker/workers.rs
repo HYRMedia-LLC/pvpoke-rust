@@ -399,13 +399,8 @@ fn commit_parallel<'gm>(
     for i in 0..n {
         while inbox[i].is_none() {
             check_canceled(observer)?;
-            let (v, outs) = match rx.recv() {
-                Ok(row) => row,
-                Err(_) => {
-                    check_canceled(observer)?;
-                    panic!("the workers send every row");
-                }
-            };
+            // The workers stop early only when the observer canceled the run, also if it answers differently now.
+            let (v, outs) = rx.recv().map_err(|_| Error::Canceled)?;
             inbox[v] = Some(outs);
         }
         let outs = inbox[i].take().expect("the row was received");
