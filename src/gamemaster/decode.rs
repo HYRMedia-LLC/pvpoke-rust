@@ -28,17 +28,17 @@ pub(super) fn flag<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
 /// A move id that a file gives as a string or as a one-element array of strings.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum MoveIdValue {
+pub(crate) enum MoveIdValue {
     One(String),
     Array([String; 1]),
 }
 
 impl MoveIdValue {
-    fn is_array(&self) -> bool {
+    pub(crate) fn is_array(&self) -> bool {
         matches!(self, MoveIdValue::Array(_))
     }
 
-    fn into_id(self) -> String {
+    pub(crate) fn into_id(self) -> String {
         match self {
             MoveIdValue::One(s) => s,
             MoveIdValue::Array([s]) => s,

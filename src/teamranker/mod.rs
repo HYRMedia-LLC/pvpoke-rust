@@ -8,7 +8,6 @@ mod traits;
 #[cfg(test)]
 mod tests;
 
-use std::cmp::Ordering;
 use std::fmt;
 
 pub use matrix::{MatrixPoints, damage_by_stats};
@@ -17,7 +16,9 @@ pub use rank::{
 };
 pub use traits::{Similarity, Traits, generate_traits, moveset_string};
 
+pub use crate::gamemaster::DEFAULT_LEVEL_CAP;
 use crate::gamemaster::{Cup, GameMaster, RankingEntry};
+pub use crate::order::cmp_f64;
 use crate::pokemon::{self, Arena, Pokemon};
 use crate::{battle, roster};
 
@@ -98,10 +99,6 @@ const RATING_DIRECTION: i32 = 1000;
 const TURN_MS: i64 = 500;
 /// The maximum start energy.
 const START_ENERGY_CAP: i64 = 100;
-/// The cup name of a custom cup.
-const CUSTOM_CUP: &str = "custom";
-/// The level cap of a cup without one.
-pub const DEFAULT_LEVEL_CAP: f64 = 50.0;
 
 /// `AverageShieldRating`: the 0-0 and 1-1 shield ratings of the "average" shield mode combined as the 1:3
 /// weighted geometric mean round((r0 * r1^3)^(1/4)).
@@ -150,11 +147,6 @@ fn match_rating(self_hp: i32, self_max: i32, opp_hp: i32, opp_max: i32) -> i32 {
     ((health + damage) * RATING_SCALE).floor() as i32
 }
 
-/// The order of two floats that are never NaN.
-fn cmp_f64(a: f64, b: f64) -> Ordering {
-    a.partial_cmp(&b).unwrap_or(Ordering::Equal)
-}
-
 /// The multi-battle settings of one side.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
@@ -198,7 +190,7 @@ pub fn apply_settings_to_pokemon(s: &Settings, p: &mut Pokemon) -> Result<(), Er
     let def = Settings::default();
 
     p.bait_shields = s.bait;
-    p.start_hp = (s.start_hp * f64::from(p.stats.hp)).floor() as i32;
+    p.start_hp = pokemon::start_hp_at(p, s.start_hp);
     p.start_energy = start_energy;
     p.start_cooldown = s.start_cooldown;
     p.optimize_move_timing = s.optimize_move_timing;
@@ -237,7 +229,7 @@ impl<'a> Format<'a> {
             .ok_or_else(|| Error::UnknownCup(cup_name.to_string()))?;
         Ok(Format {
             cp,
-            level_cap: cup_level_cap(cup).unwrap_or(level_cap),
+            level_cap: cup.own_level_cap().unwrap_or(level_cap),
             cup,
             rankings,
         })
@@ -247,9 +239,4 @@ impl<'a> Format<'a> {
     pub fn arena(&self) -> Arena {
         Arena::new(self.cp, self.level_cap)
     }
-}
-
-/// The level cap of a cup, when it has one.
-fn cup_level_cap(c: &Cup) -> Option<f64> {
-    c.level_cap.filter(|&l| l != 0.0)
 }

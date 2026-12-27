@@ -17,7 +17,7 @@ fn form_cp(p: &Pokemon, form_id: &str, arena: &Arena) -> (i32, f64) {
     let fs = p.form_stats(form_id, arena).expect("battle form stats");
     let b = GM.pokemon_by_id(form_id).expect("form").base_stats;
     let cpm = fs.atk / (b.atk + f64::from(p.ivs.atk));
-    (stats::cp_formula(b.atk, b.def, b.hp, p.ivs, cpm), fs.level)
+    (stats::cp_at(b, p.ivs, cpm), fs.level)
 }
 
 fn at_level(id: &str, ivs: Ivs, level: f64, arena: &Arena) -> Pokemon<'static> {

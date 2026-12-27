@@ -1,10 +1,13 @@
 //! Scenario and overall rankings for named and custom cups.
 
+use std::collections::HashSet;
+
 use super::output::RankEntry;
 use super::overall::{OVERALL_CATEGORIES, OverallResult, build_overall};
 use super::{CUSTOM_CUP, Config, Error, MoveSelectMode, RunOptions, RunResult, run};
 use crate::gamemaster::{
     self, Cup, GameMaster, MoveUsageBlock, OverrideEntry, OverrideSet, RankingEntry, Scenario,
+    override_path, ranking_path,
 };
 use crate::pokemon::MoveUse;
 
@@ -44,15 +47,20 @@ pub fn build_overall_from<'gm>(
 /// `CustomConfig`: the custom cup (name `CUSTOM_CUP`) at cp on the default path of PvPoke's custom rankings
 /// page ("use default movesets"): force mode with `all`, the overall ranking of the "all" cup at cp, as the
 /// ranking data and as the low-performer list, and one override set of the cup: the entries of `own`, then one
-/// entry per entry of `all` with its moveset.
+/// entry per entry of the ranking data with its moveset.
+/// The "all" cup has no Megas. The ranking data also gets the entries of `mega`, the overall ranking of the
+/// "mega" cup at cp, for the species that `all` does not have. `None` leaves the page's own movesets: the
+/// ranker selects the moves of each Mega. The low-performer list stays `all`.
 pub fn custom_config(
     cup: Cup,
     cp: i32,
     all: Option<Vec<RankingEntry>>,
+    mega: Option<Vec<RankingEntry>>,
     own: Vec<OverrideEntry>,
 ) -> Config {
+    let ranking = all.clone().map(|all| add_missing(all, mega));
     let mut entries = own;
-    for e in all.iter().flatten() {
+    for e in ranking.iter().flatten() {
         let (fast, charged) = match e.moveset.split_first() {
             Some((f, rest)) => (
                 Some(f.clone()).filter(|f| !f.is_empty()),
@@ -72,7 +80,7 @@ pub fn custom_config(
         });
     }
     let mut cfg = Config::new(cp, cup);
-    cfg.ranking_data.clone_from(&all);
+    cfg.ranking_data = ranking;
     cfg.all_overall = all;
     cfg.overrides = vec![OverrideSet {
         league: cp,
@@ -80,6 +88,15 @@ pub fn custom_config(
         pokemon: entries,
     }];
     cfg
+}
+
+/// The entries of `all`, then the entries of `mega` for the species that `all` does not have.
+fn add_missing(mut all: Vec<RankingEntry>, mega: Option<Vec<RankingEntry>>) -> Vec<RankingEntry> {
+    let mut missing = mega.unwrap_or_default();
+    let known: HashSet<&str> = all.iter().map(|e| e.species_id.as_str()).collect();
+    missing.retain(|e| !known.contains(e.species_id.as_str()));
+    all.extend(missing);
+    all
 }
 
 /// The one scenario of PvPoke's custom rankings page: the auto run of its auto path ranks it.
@@ -153,6 +170,7 @@ pub type Read<'a> = dyn FnMut(&str) -> Result<Option<Vec<u8>>, String> + 'a;
 /// Read a cup and its move overrides from PvPoke's data directory.
 /// Use the cup alias for the overall rankings. The "all" rankings supply
 /// the list of low-scoring Pokemon at CP 1500, 2500 and 10000.
+/// A cup that leaves these Pokemon out of its targets gives an error without that list.
 pub fn sources_config(
     gm: &GameMaster,
     cup: &str,
@@ -162,11 +180,7 @@ pub fn sources_config(
     let c = gm
         .cup_by_name(cup)
         .ok_or_else(|| Error::UnknownCup(cup.to_string()))?;
-    let alias = c
-        .ranking_alias
-        .as_deref()
-        .filter(|a| !a.is_empty())
-        .unwrap_or(cup);
+    let alias = c.ranking_cup();
     let mut cfg = Config::new(cp, c.clone());
     cfg.exclude_low = Some(c.exclude_low_pokemon);
 
@@ -176,11 +190,14 @@ pub fn sources_config(
         cfg.all_overall = Some(data.clone());
     } else if ALL_OVERALL_CPS.contains(&cp) {
         cfg.all_overall = overall_file(read, "all", cp)?;
+        if cfg.all_overall.is_none() && (c.exclude_low_pokemon || c.filter_targets) {
+            return Err(Error::NoRankingData(overall_path("all", cp)));
+        }
     }
     cfg.ranking_data = Some(data);
 
     for (c, p) in [("all", 1500), (cup, cp)] {
-        let path = format!("overrides/{c}/{p}.json");
+        let path = override_path(c, p);
         if let Some(b) = read(&path).map_err(Error::Data)? {
             let pokemon =
                 gamemaster::overrides(&b).map_err(|e| Error::Data(format!("{path}: {e}")))?;
@@ -196,7 +213,7 @@ pub fn sources_config(
 
 /// The path of an overall ranking in the data directory.
 pub fn overall_path(cup: &str, cp: i32) -> String {
-    format!("rankings/{cup}/overall/rankings-{cp}.json")
+    ranking_path(cup, "overall", cp)
 }
 
 /// The entries of an overall ranking file, `None` when it does not exist.

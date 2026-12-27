@@ -23,6 +23,11 @@ The [benchmark](../examples/benchmark.rs) loads the game master once.
 It measures the time for `ranker::run` with the matchup matrix enabled.
 It reports the median for the two-species example and for the full Great League cup.
 Use the same computer and game master for each comparison.
+A [second benchmark](../examples/benchmark_shared.rs) measures the IV combinations, the cup list, the overall ranking and the team rules.
+
+```sh
+cargo run --locked --release --example benchmark_shared
+```
 
 ## Check a change
 
@@ -39,7 +44,7 @@ Clippy rejects a function with more than 100 lines or a cognitive complexity abo
 [methods.sh](../scripts/lint/methods.sh) rejects a type with more than 25 methods, not counting trait implementations.
 Split a function or type over a limit by the jobs that it does. Do not raise a limit.
 [exceptions.sh](../scripts/lint/exceptions.sh) rejects `allow` and `expect` attributes. Fix the finding instead.
-If you change a script in `scripts/lint`, run its test in the same folder.
+If you change a script in `scripts/lint` or `scripts/ci`, run its test in the same folder.
 
 CI also checks the shell scripts, workflows, crates and document links.
 Install [ShellCheck](https://www.shellcheck.net/), [shfmt](https://github.com/mvdan/sh), [actionlint](https://github.com/rhysd/actionlint), [zizmor](https://docs.zizmor.sh/), [cargo-deny](https://embarkstudios.github.io/cargo-deny/) and [lychee](https://lychee.cli.rs/) to run these checks.
@@ -56,6 +61,8 @@ lychee --offline --include-fragments README.md docs .agents
 
 [shell.sh](../scripts/lint/shell.sh) runs ShellCheck with all optional checks and rejects a script that does not have the shfmt format.
 [deny.toml](../deny.toml) rejects crates with a security advisory, yanked or unmaintained crates, duplicate versions and new licenses.
+
+[dedupe-invariants.json](../scripts/dedupe-invariants.json) holds SMT-LIB 2 models of the shared rules, for [Z3](https://github.com/Z3Prover/z3). They are models: the tests in `tests/properties` and [teamrules/tests.rs](../src/teamrules/tests.rs) check the code.
 
 Exceptions are banned. Fix the finding. Do not add a comment or a setting that turns off a check.
 

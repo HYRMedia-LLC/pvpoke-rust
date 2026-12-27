@@ -1,6 +1,6 @@
 //! The cup filters.
 
-use crate::gamemaster::{Filter, FilterType, PokemonData};
+use crate::gamemaster::{Filter, FilterType, PokemonData, base_id};
 use crate::pokemon::{Pokemon, knows_move, knows_move_type};
 
 /// Whether a filter of the lists is a move or move type filter with values: these read the move pools of the
@@ -78,12 +78,9 @@ pub(super) fn passes_filters(
                         required -= 1;
                     }
                     // An exclude (or an include with shadows) also matches the Shadow and XS forms of an id.
-                    let test_id = if !include || f.include_shadows {
-                        id.replacen("_shadow", "", 1).replacen("_xs", "", 1)
-                    } else {
-                        id.to_string()
-                    };
-                    if has_value(&test_id) || has_value(id) {
+                    let forms = !include || f.include_shadows;
+                    let base = base_id(id);
+                    if has_value(id) || forms && *base != *id && has_value(&base) {
                         matched += filters.len();
                         if include {
                             include_id_filter = true;

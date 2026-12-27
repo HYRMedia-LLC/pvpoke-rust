@@ -1,7 +1,8 @@
 //! Behavior tests of the Training AI.
 
 use super::*;
-use crate::battle::{Battle, RealTimeBattle, Venue, Weighted};
+use crate::battle::{Battle, Player, RealTimeBattle, Venue, Weighted};
+use crate::gamemaster::{GameMaster, PokemonData};
 use crate::pokemon::{Arena, Pokemon, auto_select_moves};
 use crate::test_data::game_master as gm;
 
@@ -287,4 +288,73 @@ fn strategy_flags_and_order() {
         fresh.decide_action(&mut b.battle, &mut pk, 1),
         Err(Error::NoStrategy)
     );
+}
+
+/// The game master with other native stat stages for Mimikyu's Busted Form.
+fn with_busted_stages(stages: [i32; 2]) -> GameMaster {
+    let mut gm = gm().clone();
+    let busted = |p: &&mut PokemonData| p.species_id == "mimikyu_busted";
+    gm.pokemon
+        .iter_mut()
+        .find(busted)
+        .unwrap()
+        .native_stat_buffs = stages;
+    gm
+}
+
+/// A new live battle of a busted Mimikyu (list Pokemon 0) with the given stat stages against Swampert, with the AI
+/// of side 0.
+fn busted_mimikyu(gm: &GameMaster, stages: [i32; 2]) -> (Battle, Vec<Pokemon<'_>>, Ai<'static>) {
+    let mut b = Battle::new();
+    let arena = Arena::new(b.cp, b.level_cap);
+    let mut pk: Vec<_> = ["mimikyu", "swampert"]
+        .into_iter()
+        .enumerate()
+        .map(|(side, id)| {
+            let mut p = Pokemon::new(gm, id, side, &arena).expect("species");
+            p.initialize_at_cp(&arena).expect("initialize");
+            auto_select_moves(&mut p, 2, &arena).expect("moves");
+            p.set_shields(1);
+            p
+        })
+        .collect();
+    b.set_up_simulated_players([Player::new(0), Player::new(1)], pk.len())
+        .expect("players");
+    b.set_new_pokemon(&mut pk, 0, 0).expect("slot 0");
+    b.set_new_pokemon(&mut pk, 1, 1).expect("slot 1");
+    pk[0].change_form("mimikyu_busted", &arena).expect("form");
+    pk[0].stat_buffs = stages;
+    (b, pk, Ai::new(0, 3, archetypes()).expect("ai"))
+}
+
+/// The native stages of the active form are a part of the live stages. A scenario plays them one time and gives the
+/// live stages back, also at the stage caps and after more scenarios.
+#[test]
+fn scenarios_count_the_native_stages_once() {
+    let plain = with_busted_stages([0, 0]);
+    let kinds = [
+        ScenarioKind::BothBait,
+        ScenarioKind::NeitherBait,
+        ScenarioKind::NoBait,
+        ScenarioKind::Farm,
+    ];
+    for stages in [[0, -1], [2, -4], [-4, 4], [1, 0]] {
+        let (mut b, mut pk, mut ai) = busted_mimikyu(gm(), stages);
+        let (mut plain_b, mut plain_pk, mut plain_ai) = busted_mimikyu(&plain, stages);
+        for kind in kinds {
+            let s = ai.run_scenario(&mut b, &mut pk, kind, 0, 1).expect("run");
+            assert_eq!(pk[0].stat_buffs, stages, "{kind:?}");
+            assert_eq!(pk[0].active_form_id, "mimikyu_busted");
+            let want = plain_ai
+                .run_scenario(&mut plain_b, &mut plain_pk, kind, 0, 1)
+                .expect("run without native stages");
+            assert_eq!(s, want, "{stages:?} {kind:?}");
+        }
+        // A later battle starts from the original form with stages inside the caps.
+        let arena = Arena::new(b.cp, b.level_cap);
+        pk[0].reset(false, &arena).expect("reset");
+        assert_eq!(pk[0].active_form_id, "mimikyu");
+        let capped = pk[0].stat_buffs.iter().all(|s| s.abs() <= 4);
+        assert!(capped, "{:?}", pk[0].stat_buffs);
+    }
 }

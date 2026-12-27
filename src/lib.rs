@@ -3,10 +3,12 @@
 pub mod battle;
 pub mod damage;
 pub mod gamemaster;
+mod order;
 pub mod pokemon;
 pub mod ranker;
 pub mod roster;
 pub mod teamranker;
+pub mod teamrules;
 pub mod training;
 
 #[cfg(test)]

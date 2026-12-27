@@ -6,13 +6,12 @@ use std::fmt::Write;
 use super::matrix::{MatrixPoints, matrix_points};
 use super::traits::moveset_string;
 use super::{
-    CUSTOM_CUP, DEFAULT_LEVEL_CAP, Error, RATING_DIRECTION, SCORE_MID, Settings,
-    apply_settings_to_pokemon, average_shield_rating, cmp_f64, cup_level_cap, match_rating,
-    matchup_scores, meta_weight,
+    DEFAULT_LEVEL_CAP, Error, RATING_DIRECTION, SCORE_MID, Settings, apply_settings_to_pokemon,
+    average_shield_rating, cmp_f64, match_rating, matchup_scores, meta_weight,
 };
 use crate::battle::{Battle, Timeline, TimelineEvent};
 use crate::damage::Type;
-use crate::gamemaster::{Cup, GameMaster, GroupEntry, RankingEntry};
+use crate::gamemaster::{CUSTOM_CUP, Cup, GameMaster, GroupEntry, RankingEntry};
 use crate::pokemon::{Arena, ChargedSlots, MoveId, Pokemon, select_recommended_moveset};
 use crate::roster::{self, ListOptions};
 
@@ -250,7 +249,7 @@ impl<'a> Ranker<'a> {
             .gm
             .cup_by_name(&cup.name)
             .ok_or_else(|| Error::UnknownCup(cup.name.clone()))?;
-        let l = cup_level_cap(c).or(level_cap).unwrap_or(DEFAULT_LEVEL_CAP);
+        let l = c.own_level_cap().or(level_cap).unwrap_or(DEFAULT_LEVEL_CAP);
         Ok((c, l))
     }
 

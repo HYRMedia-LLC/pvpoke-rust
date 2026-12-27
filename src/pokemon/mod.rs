@@ -32,17 +32,22 @@ pub use cpm::{CPMS, NUM_CPMS, cpm_by_level, cpm_index, level_index};
 pub use damage::initialize_move;
 pub use damage_table::DamageTable;
 pub use forms::{FormStats, battle_form_step, battle_start_form_id, scaled_battle_form};
-pub use ivs::{IvCombination, IvOrder, IvStat, generate_iv_combinations, maximize_stat};
+pub use ivs::{
+    IvCombination, IvOrder, IvStat, for_each_highest_level, generate_iv_combinations,
+    highest_level, iv_spreads, maximize_stat,
+};
 pub use moves::{BuffTarget, Move, MoveId, MoveTags};
 pub use new::legacy_moves;
 pub(crate) use reset::reset_for_battle_cached;
+pub(crate) use select::select_extra_move;
 pub use select::{
     add_new_move, auto_select_moves, check_moves, knows_move, knows_move_type, remove_move,
-    replace_move, select_move, select_recommended_moveset,
+    replace_move, select_move, select_moveset, select_recommended_moveset,
 };
 pub use shadow::set_shadow_type;
 pub use slots::{ActiveMoves, ChargedSlots};
 use special::Special;
+pub use stats::{cp_at, set_start_hp_fraction, start_hp_at, stats_at};
 pub(crate) use usage::{AlignedUse, generate_aligned_usage, has_unique_pool_ids};
 pub use usage::{
     MoveUsage, MoveUse, calculate_cycle_dpt, generate_move_usage, generate_move_usage_into,
@@ -246,7 +251,7 @@ impl std::error::Error for Error {}
 #[derive(Clone, Debug)]
 pub struct Pokemon<'gm> {
     /// The gamemaster the Pokemon was built from.
-    gm: &'gm GameMaster,
+    pub(crate) gm: &'gm GameMaster,
     /// The gamemaster entry of the species.
     pub data: &'gm PokemonData,
     /// The entries of the forms the Pokemon can change to (the species first), so a form change does not look
@@ -288,8 +293,9 @@ pub struct Pokemon<'gm> {
     pub damage_window: i32,
     pub shields: i32,
     pub starting_shields: i32,
-    /// Attack and defense stages.
+    /// Attack and defense stages, with the native stages of the active form.
     pub stat_buffs: [i32; 2],
+    /// The stages before a reset adds the native ones.
     pub start_stat_buffs: [i32; 2],
     pub native_stat_buffs: [i32; 2],
 

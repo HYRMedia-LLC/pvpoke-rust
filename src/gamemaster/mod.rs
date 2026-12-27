@@ -3,9 +3,15 @@
 mod decode;
 mod files;
 mod moves;
+mod names;
 mod types;
 
-pub use files::{group, overrides, rankings, strip_bom};
+pub(crate) use decode::MoveIdValue;
+pub use files::{group, overrides, rankings, strip_bom, trim_rankings};
+pub use names::{
+    CUSTOM_CUP, DEFAULT_LEVEL_CAP, LEAGUES, LEVEL_CAPS, RANKING_CATEGORIES, base_id, override_path,
+    ranking_path,
+};
 pub use types::*;
 
 use std::collections::{HashMap, HashSet};
@@ -103,8 +109,9 @@ impl GameMaster {
     /// builds the lookups and the move templates.
     ///
     /// It checks the invariants and gives `Error::Invalid` with the violations: every Pokemon and move id is
-    /// unique, every species id uses only `[a-z0-9_]` (the ranker's species order needs it), and every
-    /// fast, charged and extra charged pool move exists in the moves.
+    /// unique, every species id uses only `[a-z0-9_]` (the ranker's species order needs it), every move that gains
+    /// energy has a positive cooldown (the battle divides by it), and every fast, charged and extra charged pool
+    /// move exists in the moves.
     pub fn parse(b: &[u8], rules: Rules) -> Result<GameMaster, Error> {
         let raw: GameMasterJson = serde_json::from_slice(strip_bom(b))?;
         let settings = raw.settings.ok_or(Error::SettingsMissing)?;
@@ -208,6 +215,12 @@ fn validate(
         }
         if !move_ids.insert(m.move_id.as_str()) {
             add(format!("duplicate moveId {:?}", m.move_id));
+        }
+        if m.energy_gain != 0 && m.cooldown <= 0 {
+            add(format!(
+                "move {}: a fast move needs a positive cooldown, not {}",
+                m.move_id, m.cooldown
+            ));
         }
     }
 

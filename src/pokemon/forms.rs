@@ -2,10 +2,10 @@
 
 use std::borrow::Cow;
 
-use super::stats::{cp_formula, cp_value};
+use super::stats::{cp_at, cp_value, stats_at};
 use super::{
-    Arena, CPMS, Error, MoveSlot, NUM_CPMS, Pokemon, cpm_by_level, cpm_index, refresh_special,
-    replace_move, stats_changed,
+    Arena, CPMS, Error, MoveSlot, NUM_CPMS, Pokemon, Stats, cpm_by_level, cpm_index,
+    refresh_special, replace_move, stats_changed,
 };
 use crate::damage::effectiveness_table;
 use crate::gamemaster::{self, PokemonData, Rules, Trigger};
@@ -188,11 +188,12 @@ fn fitted_stats(
 ) -> Option<FormStats> {
     loop {
         let cpm = cpm_by_level(level)?;
-        if cp_formula(form.atk, form.def, form.hp, p.ivs, cpm) <= cp {
+        if cp_at(form, p.ivs, cpm) <= cp {
+            let Stats { atk, def, hp } = stats_at(form, p.ivs, cpm);
             return Some(FormStats {
-                atk: cpm * (form.atk + f64::from(p.ivs.atk)),
-                def: cpm * (form.def + f64::from(p.ivs.def)),
-                hp: ((cpm * (form.hp + f64::from(p.ivs.hp))).floor() as i32).max(10),
+                atk,
+                def,
+                hp,
                 level,
             });
         }
@@ -217,10 +218,11 @@ pub fn battle_form_step(level: f64, own_max: f64, form_max: f64) -> f64 {
 
 /// The attack and defense of a form at a CP multiplier. HP uses the multiplier of the Pokemon, and the level stays.
 fn stats_at_cpm(p: &Pokemon, form: gamemaster::Stats, cpm: f64) -> FormStats {
+    let Stats { atk, def, .. } = stats_at(form, p.ivs, cpm);
     FormStats {
-        atk: cpm * (form.atk + f64::from(p.ivs.atk)),
-        def: cpm * (form.def + f64::from(p.ivs.def)),
-        hp: ((p.cpm * (form.hp + f64::from(p.ivs.hp))).floor() as i32).max(10),
+        atk,
+        def,
+        hp: stats_at(form, p.ivs, p.cpm).hp,
         level: p.level,
     }
 }
@@ -244,7 +246,7 @@ fn scaled_form_cpm(
 /// the end of the CPM table.
 fn max_form_level(p: &Pokemon, b: gamemaster::Stats, arena: &Arena) -> f64 {
     let limit = f64::from(arena.cp);
-    let cp = |cpm: f64| cp_value(b.atk, b.def, b.hp, p.ivs, cpm);
+    let cp = |cpm: f64| cp_value(b, p.ivs, cpm);
     if cp(CPMS[NUM_CPMS - 1]) <= limit {
         return FORM_STEP_TOP_LEVEL;
     }

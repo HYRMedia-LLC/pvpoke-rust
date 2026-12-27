@@ -144,3 +144,27 @@ fn sources_config_inputs() {
     let r = sources_config(gm, "all", 2500, &mut read);
     assert!(matches!(r, Err(Error::NoRankingData(_))));
 }
+
+/// A cup that leaves out low performers needs the all overall file at the CPs where PvPoke reads it: without the file,
+/// each low performer stays in the targets. A cup that keeps them does not need it.
+#[test]
+fn sources_config_needs_the_low_performers() {
+    let gm = data_gm();
+    let config = |cup: &str, has_all: bool| {
+        let (own, all) = (overall_path(cup, 1500), overall_path("all", 1500));
+        let mut read = |path: &str| {
+            Ok((path == own || has_all && path == all)
+                .then(|| br#"[{"speciesId":"azumarill","score":60}]"#.to_vec()))
+        };
+        sources_config(gm, cup, 1500, &mut read)
+    };
+    let all = overall_path("all", 1500);
+    let r = config("mega", false);
+    assert!(matches!(&r, Err(Error::NoRankingData(path)) if *path == all));
+    assert_eq!(
+        config("mega", true).unwrap().all_overall.map(|l| l.len()),
+        Some(1)
+    );
+    assert!(!gm.cup_by_name("mountain").unwrap().exclude_low_pokemon);
+    assert!(config("mountain", false).unwrap().all_overall.is_none());
+}
