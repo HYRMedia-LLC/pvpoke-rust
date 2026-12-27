@@ -170,6 +170,7 @@ pub type Read<'a> = dyn FnMut(&str) -> Result<Option<Vec<u8>>, String> + 'a;
 /// Read a cup and its move overrides from PvPoke's data directory.
 /// Use the cup alias for the overall rankings. The "all" rankings supply
 /// the list of low-scoring Pokemon at CP 1500, 2500 and 10000.
+/// A cup that leaves these Pokemon out of its targets gives an error without that list.
 pub fn sources_config(
     gm: &GameMaster,
     cup: &str,
@@ -189,6 +190,9 @@ pub fn sources_config(
         cfg.all_overall = Some(data.clone());
     } else if ALL_OVERALL_CPS.contains(&cp) {
         cfg.all_overall = overall_file(read, "all", cp)?;
+        if cfg.all_overall.is_none() && (c.exclude_low_pokemon || c.filter_targets) {
+            return Err(Error::NoRankingData(overall_path("all", cp)));
+        }
     }
     cfg.ranking_data = Some(data);
 
