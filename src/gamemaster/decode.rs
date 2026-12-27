@@ -272,6 +272,11 @@ impl From<FilterJson> for super::types::Filter {
         let mut numbers = Vec::new();
         for v in r.values {
             match v {
+                // PvPoke compares a dex value as a number, also when it is text. Other text keeps its place in
+                // the pairs and matches nothing.
+                FilterValue::String(s) if r.filter_type == FilterType::Dex => {
+                    numbers.push(s.trim().parse().unwrap_or(f64::NAN));
+                }
                 FilterValue::String(s) => values.push(s),
                 FilterValue::Number(n) => numbers.push(n),
             }

@@ -199,6 +199,9 @@ fn validate(
     if moves.is_empty() {
         add("no moves".to_string());
     }
+    if settings.max_buff_stages <= 0 {
+        add("settings.maxBuffStages is 0 or missing".to_string());
+    }
     if settings.buff_divisor == 0.0 {
         add("settings.buffDivisor is 0 or missing".to_string());
     }
