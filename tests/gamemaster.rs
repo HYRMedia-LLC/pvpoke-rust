@@ -192,14 +192,7 @@ fn the_engine_knows_the_filters_and_the_form_changes_of_the_data() {
     }
     for p in &gm.pokemon {
         if let Some(change) = &p.form_change {
-            // A busted Mimikyu has the trigger `none`: it never changes again.
-            let no_trigger = p.species_id == "mimikyu_busted";
-            assert_eq!(
-                change.trigger == Trigger::Other,
-                no_trigger,
-                "{}",
-                p.species_id
-            );
+            assert_ne!(change.trigger, Trigger::Other, "{}", p.species_id);
             assert_ne!(
                 change.effect,
                 Some(FormChangeEffect::Other),

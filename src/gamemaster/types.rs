@@ -64,6 +64,8 @@ pub enum Trigger {
     ActivateCharged,
     ChargedMove,
     ChargedMoveDamage,
+    /// The form does not change again (Mimikyu in Busted Form).
+    None,
     #[serde(other)]
     Other,
 }
