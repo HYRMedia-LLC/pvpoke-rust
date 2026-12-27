@@ -251,7 +251,7 @@ impl std::error::Error for Error {}
 #[derive(Clone, Debug)]
 pub struct Pokemon<'gm> {
     /// The gamemaster the Pokemon was built from.
-    gm: &'gm GameMaster,
+    pub(crate) gm: &'gm GameMaster,
     /// The gamemaster entry of the species.
     pub data: &'gm PokemonData,
     /// The entries of the forms the Pokemon can change to (the species first), so a form change does not look
@@ -293,8 +293,9 @@ pub struct Pokemon<'gm> {
     pub damage_window: i32,
     pub shields: i32,
     pub starting_shields: i32,
-    /// Attack and defense stages.
+    /// Attack and defense stages, with the native stages of the active form.
     pub stat_buffs: [i32; 2],
+    /// The stages before a reset adds the native ones.
     pub start_stat_buffs: [i32; 2],
     pub native_stat_buffs: [i32; 2],
 

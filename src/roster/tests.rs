@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use super::*;
-use crate::gamemaster::{FilterType, OverrideEntry};
+use crate::gamemaster::{FilterType, OverrideEntry, overrides};
 use crate::test_data::game_master as data_gm;
 
 fn filter(filter_type: FilterType, values: &[&str]) -> Filter {
@@ -157,4 +157,47 @@ fn override_moveset_cases() {
     let mut p = new();
     override_moveset(&mut p, 1500, "all", &sets(vec![entry(None, None)]), &arena).unwrap();
     assert_eq!(p.charged_moves, before);
+}
+
+/// An override with a move id that the game master does not have is an error, and no move of the entry is selected.
+/// "none" still clears a charged slot, and a known move outside the pools is still added.
+#[test]
+fn an_override_with_an_unknown_move_is_an_error() {
+    let arena = Arena::new(1500, 50.0);
+    let run = |json: &str| {
+        let mut p = Pokemon::new(data_gm(), "swampert", 0, &arena).unwrap();
+        p.initialize(true, &arena).unwrap();
+        let set = OverrideSet {
+            league: 1500,
+            cup: "all".into(),
+            pokemon: overrides(json.as_bytes()).unwrap(),
+        };
+        let before = (p.fast_move, p.charged_moves);
+        let result = override_moveset(&mut p, 1500, "all", &[set], &arena);
+        let unchanged = before == (p.fast_move, p.charged_moves);
+        let charged = p.charged_moves.iter().flatten();
+        let ids: Vec<_> = p
+            .fast_move
+            .into_iter()
+            .chain(charged)
+            .map(|m| p.mv(m).id())
+            .collect();
+        (result, unchanged, ids)
+    };
+    for json in [
+        r#"[{"speciesId":"swampert","fastMove":"MUD_SHOTT"}]"#,
+        r#"[{"speciesId":"swampert","fastMove":"none"}]"#,
+        r#"[{"speciesId":"swampert","fastMove":"WATER_GUN","chargedMoves":["SURF","EARTHQUAKEE"]}]"#,
+        r#"[{"speciesId":"swampert","chargedMoves":["SURF"],"extraChargedMoves":["EARTHQUAKEE"]}]"#,
+    ] {
+        let (result, unchanged, _) = run(json);
+        assert_eq!(
+            (result, unchanged),
+            (Err(pokemon::Error::UnknownMove), true),
+            "{json}"
+        );
+    }
+    let known = r#"[{"speciesId":"swampert","fastMove":"VINE_WHIP","chargedMoves":["FRENZY_PLANT","none"]}]"#;
+    let (result, _, ids) = run(known);
+    assert_eq!((result, ids), (Ok(()), vec!["VINE_WHIP", "FRENZY_PLANT"]));
 }
