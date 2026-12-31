@@ -29,6 +29,20 @@ A battle changes the HP, energy, moves, and forms in your list.
 
 Set `Battle::policy` to replace the shield, charged move, or stat change decisions of PvPoke.
 
+## See what can change a matchup
+
+`alternates::run` plays one matchup with each moveset of both Pokémon and each bait mode.
+A moveset is a fast move with two charged moves of the pools, or with the only charged move.
+
+1. Prepare two Pokémon with their selected moves, bait mode, shields and start values. Do not play a battle with them.
+2. Create a `Battle` with the league and the `policy`.
+3. Call `run` with a limit for the number of battles. Use the last argument to set a start value that depends on the moves.
+4. Read `baits` for the selected moves with each bait mode, and `sides` for the movesets of each Pokémon.
+
+Each rating is the rating of slot 0. Above 500, slot 0 wins. The movesets that change the winner come first.
+When all combinations are more than the limit, the moves of one side change at a time, and `totals` is `None`.
+A Pokémon with too many movesets for that, such as Smeargle, keeps its selected moves. Its `movesets` is then more than its rows.
+
 ## Play a team battle
 
 `training::run_ai_battle` plays a battle between two teams of the Training AI.

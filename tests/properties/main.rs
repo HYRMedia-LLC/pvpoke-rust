@@ -1,5 +1,6 @@
 //! Property tests of the shared rules, on generated inputs with fixed seeds.
 
+mod alternates;
 mod draws;
 mod files;
 mod ivs;

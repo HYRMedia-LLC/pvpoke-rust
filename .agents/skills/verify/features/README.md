@@ -23,10 +23,11 @@ Driven by `drive-api.sh`:
 8. [Read the ranking files](ranking-files.md)
 9. [Sort scores with NaN](order.md)
 10. [Check a team against the rules of a cup](team-rules.md)
+11. [See what can change a matchup](alternates.md)
 
 Driven by `verify-sync.sh`:
 
-11. [Update the game master](sync.md)
+12. [Update the game master](sync.md)
 
 ## Baseline preconditions
 
