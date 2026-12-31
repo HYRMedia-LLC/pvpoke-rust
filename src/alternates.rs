@@ -14,8 +14,17 @@ pub const BAIT_MODES: usize = 3;
 /// The battles of one pair of movesets: each bait mode of one side with each of the other.
 const BAIT_PAIRS: usize = BAIT_MODES * BAIT_MODES;
 
-/// The ratings of slot 0 with one pair of movesets: [bait mode of slot 0][bait mode of slot 1].
-pub type BaitRatings = [[i32; BAIT_MODES]; BAIT_MODES];
+/// The result of one battle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Outcome {
+    /// The rating of slot 0.
+    pub rating: i32,
+    /// The slot that wins. `None` is a tie. Ratings are rounded down, so 499 and 500 do not tell the winner.
+    pub winner: Option<usize>,
+}
+
+/// The results of one pair of movesets: [bait mode of slot 0][bait mode of slot 1].
+pub type BaitOutcomes = [[Outcome; BAIT_MODES]; BAIT_MODES];
 
 /// The fast move and the charged moves, by id. The extra charged move of a Mega is not here: it does not change.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,12 +40,10 @@ pub struct Row<'gm> {
     /// The moveset that the Pokemon had before the run.
     pub selected: bool,
     /// Against the selected moveset of the other side, at the selected baits.
-    pub rating: i32,
+    pub outcome: Outcome,
     /// The lowest and the highest rating over all baits, against the selected moveset of the other side.
     pub lowest: i32,
     pub highest: i32,
-    /// The slot that wins at the selected baits. `None` is a tie, which can have a rating other than 500.
-    pub winner: Option<usize>,
     /// The movesets of the other side that this one beats at the selected baits. `None` when it did not play all of
     /// them.
     pub beats: Option<usize>,
@@ -55,8 +62,8 @@ pub struct Side<'gm> {
 /// The result of `run`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Alternates<'gm> {
-    /// The ratings with the selected movesets.
-    pub baits: BaitRatings,
+    /// The results with the selected movesets.
+    pub baits: BaitOutcomes,
     pub sides: [Side<'gm>; 2],
     /// The number of battles of the run.
     pub battles: usize,
@@ -90,7 +97,7 @@ pub fn run<'gm>(
     }
     let baits = [selected_bait(&pair[0]), selected_bait(&pair[1])];
     let mut tallies = sides.each_ref().map(|s| vec![Tally::default(); s.len()]);
-    let mut selected = Played::default();
+    let mut selected = BaitOutcomes::default();
     let mut battles = 0;
     let mut battle = battle.clone();
 
@@ -101,10 +108,11 @@ pub fn run<'gm>(
                 continue;
             }
             let pokemon = [&sides[0].pokemon[i], &sides[1].pokemon[j]];
-            let played = play(&mut battle, pokemon, baits)?;
+            let played = play(&mut battle, pokemon)?;
             battles += BAIT_PAIRS;
-            tallies[0][i].beats += usize::from(played.winner == Some(0));
-            tallies[1][j].beats += usize::from(played.winner == Some(1));
+            let winner = played[baits[0]][baits[1]].winner;
+            tallies[0][i].beats += usize::from(winner == Some(0));
+            tallies[1][j].beats += usize::from(winner == Some(1));
             if at_selected[1] {
                 tallies[0][i].played = played;
             }
@@ -117,15 +125,26 @@ pub fn run<'gm>(
         }
     }
 
+    let winner = selected[baits[0]][baits[1]].winner;
     let side = |k: usize| {
-        let complete = plan.crossed && sides[1 - k].len() == movesets[1 - k];
+        let all = sides[1 - k].len() == movesets[1 - k];
+        let mut rows: Vec<Row> = (sides[k].pokemon.iter().zip(&tallies[k]).enumerate())
+            .map(|(i, (p, t))| {
+                let selected = i == sides[k].selected;
+                row(p, t, baits, selected, all && (plan.crossed || selected))
+            })
+            .collect();
+        rows.sort_by_key(|row| {
+            let Outcome { rating, winner: w } = row.outcome;
+            (w == winner, if k == 0 { -rating } else { rating })
+        });
         Side {
-            rows: rows(&sides[k], &tallies[k], baits, selected.winner, k, complete),
+            rows,
             movesets: movesets[k],
         }
     };
     Ok(Alternates {
-        baits: selected.ratings,
+        baits: selected,
         sides: [side(0), side(1)],
         battles,
     })
@@ -199,25 +218,17 @@ impl<'gm> Builds<'gm> {
 #[derive(Clone, Copy, Default)]
 struct Tally {
     /// Against the selected moveset of the other side.
-    played: Played,
+    played: BaitOutcomes,
     beats: usize,
-}
-
-/// The results of one pair of movesets.
-#[derive(Clone, Copy, Default)]
-struct Played {
-    ratings: BaitRatings,
-    /// The slot that wins at the selected baits.
-    winner: Option<usize>,
 }
 
 /// Plays one pair of movesets with all baits. Each battle starts from a copy of both Pokemon and an empty
 /// battle, because a battle can change their form and their moves for the next one.
-fn play(battle: &mut Battle, pair: [&Pokemon; 2], selected: [usize; 2]) -> Result<Played, Error> {
+fn play(battle: &mut Battle, pair: [&Pokemon; 2]) -> Result<BaitOutcomes, Error> {
     let rng = battle.rng;
-    let mut played = Played::default();
-    for (own, row) in played.ratings.iter_mut().enumerate() {
-        for (other, rating) in row.iter_mut().enumerate() {
+    let mut played = BaitOutcomes::default();
+    for (own, row) in played.iter_mut().enumerate() {
+        for (other, outcome) in row.iter_mut().enumerate() {
             let mut pk = pair.map(Pokemon::clone);
             battle.clear_pokemon();
             battle.rng = rng;
@@ -226,47 +237,33 @@ fn play(battle: &mut Battle, pair: [&Pokemon; 2], selected: [usize; 2]) -> Resul
                 battle.set_new_pokemon(&mut pk, slot, slot)?;
             }
             battle.simulate(&mut pk)?;
-            *rating = battle.battle_ratings()[0];
-            if [own, other] == selected {
-                played.winner = battle.winner().slot;
-            }
+            *outcome = Outcome {
+                rating: battle.battle_ratings()[0],
+                winner: battle.winner().slot,
+            };
         }
     }
     battle.rng = rng;
     Ok(played)
 }
 
-/// The rows of side k in their order. `winner` is the one of the selected movesets. `complete` tells if each row
-/// played all movesets of the other side.
-fn rows<'gm>(
-    builds: &Builds<'gm>,
-    tallies: &[Tally],
+/// The row of one moveset. `complete` tells if it played all movesets of the other side.
+fn row<'gm>(
+    p: &Pokemon<'gm>,
+    t: &Tally,
     baits: [usize; 2],
-    winner: Option<usize>,
-    k: usize,
+    selected: bool,
     complete: bool,
-) -> Vec<Row<'gm>> {
-    let mut rows: Vec<Row> = (builds.pokemon.iter().zip(tallies).enumerate())
-        .map(|(i, (p, t))| {
-            let all = t.played.ratings.as_flattened().iter().copied();
-            Row {
-                moveset: moveset(p),
-                selected: i == builds.selected,
-                rating: t.played.ratings[baits[0]][baits[1]],
-                lowest: all.clone().min().unwrap_or_default(),
-                highest: all.max().unwrap_or_default(),
-                winner: t.played.winner,
-                beats: complete.then_some(t.beats),
-            }
-        })
-        .collect();
-    rows.sort_by_key(|row| {
-        (
-            row.winner == winner,
-            if k == 0 { -row.rating } else { row.rating },
-        )
-    });
-    rows
+) -> Row<'gm> {
+    let ratings = || t.played.as_flattened().iter().map(|o| o.rating);
+    Row {
+        moveset: moveset(p),
+        selected,
+        outcome: t.played[baits[0]][baits[1]],
+        lowest: ratings().min().unwrap_or_default(),
+        highest: ratings().max().unwrap_or_default(),
+        beats: complete.then_some(t.beats),
+    }
 }
 
 fn selected_bait(p: &Pokemon) -> usize {
@@ -312,9 +309,11 @@ fn count(p: &Pokemon) -> usize {
         charged.len() * charged.len().saturating_sub(1) / 2
     };
     let own = moveset(p);
-    let listed = own.charged.len() == charged.len().min(2)
+    let picked = charged.iter().filter(|m| own.charged.contains(m)).count();
+    let listed = pairs > 0
         && fast.contains(&own.fast)
-        && own.charged.iter().all(|m| charged.contains(m));
+        && picked == charged.len().min(2)
+        && picked == own.charged.len();
     fast.len() * pairs + usize::from(!listed)
 }
 

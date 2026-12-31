@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use pvpoke_rust::alternates::{Alternates, Moveset, movesets, run};
+use pvpoke_rust::alternates::{Alternates, Moveset, Outcome, movesets, run};
 use pvpoke_rust::battle::{Battle, Mulberry32, Policy, ShieldPolicy};
 use pvpoke_rust::pokemon::*;
 
@@ -110,15 +110,18 @@ impl Case {
         p
     }
 
-    /// The rating of slot 0 and the winner in a battle that no other battle came before.
-    fn alone(&self, movesets: [&Moveset; 2], baits: [i32; 2]) -> (i32, Option<usize>) {
+    /// The result of a battle that no other battle came before.
+    fn alone(&self, movesets: [&Moveset; 2], baits: [i32; 2]) -> Outcome {
         let mut pk = [0, 1].map(|k| self.pokemon(k, movesets[k], baits[k]));
         let mut b = self.battle.clone();
         for slot in 0..2 {
             b.set_new_pokemon(&mut pk, slot, slot).expect("slot");
         }
         b.simulate(&mut pk).expect("battle");
-        (b.battle_ratings()[0], b.winner().slot)
+        Outcome {
+            rating: b.battle_ratings()[0],
+            winner: b.winner().slot,
+        }
     }
 
     fn run(&self, limit: usize) -> Alternates<'static> {
@@ -152,7 +155,7 @@ const ALL_BAITS: [[i32; 2]; 9] = [
 
 /// Each rating of a row, and the baits of the selected movesets, against battles alone.
 fn check_rows(case: &Case, a: &Alternates) -> Result<(), String> {
-    let baits = ALL_BAITS.map(|b| case.alone(case.selected.each_ref(), b).0);
+    let baits = ALL_BAITS.map(|b| case.alone(case.selected.each_ref(), b));
     equal("baits", a.baits.as_flattened(), &baits[..])?;
     for (k, side) in a.sides.iter().enumerate() {
         let own: Vec<_> = side.rows.iter().filter(|r| r.selected).collect();
@@ -162,12 +165,8 @@ fn check_rows(case: &Case, a: &Alternates) -> Result<(), String> {
             let mut pair = case.selected.each_ref();
             pair[k] = &row.moveset;
             let what = format!("side {k} {:?}", row.moveset);
-            equal(
-                &what,
-                (row.rating, row.winner),
-                case.alone(pair, case.baits),
-            )?;
-            let all = ALL_BAITS.map(|b| case.alone(pair, b).0);
+            equal(&what, row.outcome, case.alone(pair, case.baits))?;
+            let all = ALL_BAITS.map(|b| case.alone(pair, b).rating);
             let range = (all.iter().min(), all.iter().max());
             equal(&what, (Some(&row.lowest), Some(&row.highest)), range)?;
         }
@@ -196,7 +195,7 @@ fn a_crossed_run_counts_each_pair_of_movesets() {
                 for other in others {
                     let mut pair = [&other.moveset; 2];
                     pair[k] = &row.moveset;
-                    beats += usize::from(case.alone(pair, case.baits).1 == Some(k));
+                    beats += usize::from(case.alone(pair, case.baits).winner == Some(k));
                 }
                 equal("beats", row.beats, Some(beats))?;
             }
@@ -218,7 +217,7 @@ fn matchup(species: [&str; 2]) -> [Pokemon<'static>; 2] {
 #[test]
 fn a_run_stays_in_its_limit() {
     let b = Battle::new();
-    // Whether each side has the number of the movesets that it beats.
+    // Whether the rows of each side that are not selected have `beats`.
     for (species, limit, counted) in [
         (["azumarill", "medicham"], 648, [true, true]),
         (["azumarill", "medicham"], 647, [false, false]),
@@ -234,8 +233,13 @@ fn a_run_stays_in_its_limit() {
             assert!(side.movesets >= movesets(&pair[k]).count(), "{what}");
             let kept = side.rows.len() == 1 && side.rows[0].selected;
             assert!(kept || side.rows.len() == side.movesets, "{what}");
-            let beats = side.rows.iter().map(|r| r.beats.is_some());
-            assert!(beats.into_iter().all(|b| b == counted[k]), "{what}");
+            // The selected moveset meets each moveset of the other side that the run plays.
+            let other = &a.sides[1 - k];
+            let all = other.rows.len() == other.movesets;
+            for r in &side.rows {
+                let want = if r.selected { all } else { counted[k] };
+                assert_eq!(r.beats.is_some(), want, "{what} {k} {r:?}");
+            }
         }
     }
 }
@@ -251,6 +255,19 @@ fn a_selected_moveset_with_one_charged_move_counts_in_the_limit() {
     for (side, p) in a.sides.iter().zip(&pair) {
         assert_eq!(side.movesets, movesets(p).count() + 1);
         assert_eq!(side.rows.len(), side.movesets);
+    }
+}
+
+#[test]
+fn a_selected_moveset_outside_the_pools_counts_in_the_limit() {
+    let twice = |p: &mut Pokemon| p.charged_moves.set(1, p.charged_moves.get(0));
+    let empty = |p: &mut Pokemon| p.charged_move_pool.clear();
+    for change in [&twice as &dyn Fn(&mut Pokemon), &empty] {
+        let mut pair = matchup(["azumarill", "medicham"]);
+        change(&mut pair[0]);
+        let a = run(&Battle::new(), &pair, 648, |_, _| Ok(())).expect("run");
+        assert!(a.battles <= 648, "{} battles", a.battles);
+        assert_eq!(a.sides[0].movesets, movesets(&pair[0]).count() + 1);
     }
 }
 
@@ -276,7 +293,7 @@ fn a_mega_with_an_empty_slot_keeps_its_extra_move() {
         b.set_new_pokemon(&mut pair, slot, slot).expect("slot");
     }
     b.simulate(&mut pair).expect("battle");
-    assert_eq!(row.rating, b.battle_ratings()[0]);
+    assert_eq!(row.outcome.rating, b.battle_ratings()[0]);
 }
 
 #[test]
@@ -289,7 +306,11 @@ fn a_tie_below_500_is_not_a_win() {
     }
     let a = run(&Battle::new(), &pair, 100_000, |_, _| Ok(())).expect("run");
     let own = a.sides[1].rows.iter().find(|r| r.selected).expect("row");
-    assert_eq!((own.rating, own.winner), (499, None));
+    let tie = Outcome {
+        rating: 499,
+        winner: None,
+    };
+    assert_eq!(own.outcome, tie);
 }
 
 #[test]
@@ -322,8 +343,12 @@ fn rows_that_change_the_winner_come_first() {
         let keys: Vec<_> = (side.rows.iter())
             .map(|r| {
                 (
-                    r.winner == selected.winner,
-                    if k == 0 { -r.rating } else { r.rating },
+                    r.outcome.winner == selected.outcome.winner,
+                    if k == 0 {
+                        -r.outcome.rating
+                    } else {
+                        r.outcome.rating
+                    },
                 )
             })
             .collect();

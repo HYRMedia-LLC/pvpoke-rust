@@ -174,7 +174,7 @@ fn alternate_results(gm: &GameMaster) -> Result<()> {
             battle.set_new_pokemon(&mut alone, i, i)?;
         }
         battle.simulate(&mut alone)?;
-        expect("the battle alone", &battle.battle_ratings()[0], &row.rating)?;
+        expect("the battle alone", &battle.battle_ratings()[0], &row.outcome.rating)?;
     }
 
     let pair = matchup(gm, ["smeargle", "mew"])?;
