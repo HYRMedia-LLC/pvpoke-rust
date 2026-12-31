@@ -1,5 +1,6 @@
 //! PvPoke battle simulation and rankings. The caller supplies the game data as JSON bytes.
 
+pub mod alternates;
 pub mod battle;
 pub mod damage;
 pub mod gamemaster;

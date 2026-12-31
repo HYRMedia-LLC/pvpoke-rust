@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use common::{Result, SPREADS, battle_lines, game_master, parse_format};
+use pvpoke_rust::alternates;
 use pvpoke_rust::battle::Battle;
 use pvpoke_rust::damage::TYPE_NAMES;
 use pvpoke_rust::gamemaster::{
@@ -16,7 +17,7 @@ use pvpoke_rust::gamemaster::{
 };
 use pvpoke_rust::pokemon::{
     Arena, CPMS, Ivs, Pokemon, cp_at, cpm_by_level, for_each_highest_level, highest_level,
-    iv_spreads, level_index, select_moveset, set_start_hp_fraction, start_hp_at, stats_at,
+    auto_select_moves, iv_spreads, level_index, select_moveset, set_start_hp_fraction, start_hp_at, stats_at,
 };
 use pvpoke_rust::ranker::ranking_rows;
 use pvpoke_rust::roster::{Exclusion, ListOptions, exclusions, filtered_list};
@@ -137,6 +138,50 @@ fn start_hp(gm: &GameMaster) -> Result<()> {
     battle.simulate(&mut pair)?;
     expect("battle start HP", &battle.starting_values()[0].hp, &1)?;
     expect("battle winner slot", &battle.winner().slot, &Some(1))
+}
+
+/// Two Pokemon with 1 shield each and their best moves.
+fn matchup<'gm>(gm: &'gm GameMaster, ids: [&str; 2]) -> Result<[Pokemon<'gm>; 2]> {
+    let arena = Arena::new(1500, 50.0);
+    let mut pair = [
+        Pokemon::new(gm, ids[0], 0, &arena)?,
+        Pokemon::new(gm, ids[1], 1, &arena)?,
+    ];
+    for p in &mut pair {
+        p.initialize_at_cp(&arena)?;
+        auto_select_moves(p, 2, &arena)?;
+        p.set_shields(1);
+    }
+    Ok(pair)
+}
+
+fn alternate_results(gm: &GameMaster) -> Result<()> {
+    let pair = matchup(gm, ["charizard", "dewgong"])?;
+    let found = alternates::run(&Battle::new(), &pair, 100_000, |_, _| Ok(()))?;
+    let [own, other] = found.sides.each_ref().map(|s| s.movesets);
+    println!("charizard {own} x dewgong {other}");
+    expect("crossed battles", &found.battles, &(own * other * 9))?;
+    // The first row of each side, played alone, has the same rating.
+    for (slot, side) in found.sides.iter().enumerate() {
+        let row = &side.rows[0];
+        println!("side {slot} first row: {row:?}");
+        let mut alone = pair.clone();
+        let (fast, charged) = (row.moveset.fast, &row.moveset.charged);
+        let arena = Arena::new(1500, 50.0);
+        select_moveset(&mut alone[slot], Some(fast), Some(charged), &arena)?;
+        let mut battle = Battle::new();
+        for i in 0..2 {
+            battle.set_new_pokemon(&mut alone, i, i)?;
+        }
+        battle.simulate(&mut alone)?;
+        expect("the battle alone", &battle.battle_ratings()[0], &row.outcome.rating)?;
+    }
+
+    let pair = matchup(gm, ["smeargle", "mew"])?;
+    let found = alternates::run(&Battle::new(), &pair, 100_000, |_, _| Ok(()))?;
+    expect("smeargle rows", &found.sides[0].rows.len(), &1)?;
+    expect("mew rows", &found.sides[1].rows.len(), &found.sides[1].movesets)?;
+    expect("in the limit", &(found.battles <= 100_000), &true)
 }
 
 fn eligibility(gm: &GameMaster, formats: &[String]) -> Result<()> {
@@ -439,6 +484,7 @@ fn main() -> Result<()> {
     fs::write(out.join("shared-battles.txt"), battles)?;
     println!("== Start HP");
     start_hp(&gm)?;
+    alternate_results(&gm)?;
     println!("== Eligibility");
     eligibility(&gm, formats)?;
     println!("== Team rules");
