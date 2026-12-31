@@ -73,7 +73,9 @@ See the [CI workflow](../.github/workflows/ci.yml) for the complete build.
 
 The [sync workflow](../.github/workflows/gamemaster-sync.yml) checks [PvPoke master](https://github.com/pvpoke/pvpoke/blob/master/src/data/gamemaster.json) each day at 09:17 UTC.
 If the file changes, the workflow runs the checks and opens a pull request for review.
-It starts Rust CI directly on the update branch. GitHub can require approval for the separate pull request run.
+It starts Rust CI directly on the update branch. This run sets the two required checks as commit statuses, because GitHub does not count the checks of such a run for a pull request.
+GitHub holds the separate pull request run for approval. You do not have to approve it.
+If `scripts/verify.sh` passes, the workflow closes the open sync pull requests with older data.
 It skips data that already has a pull request, including closed pull requests.
 Check the verification result and the upstream JavaScript changes before you merge.
 
