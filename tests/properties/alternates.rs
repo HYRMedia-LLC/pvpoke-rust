@@ -2,8 +2,10 @@
 
 use std::collections::HashSet;
 
-use pvpoke_rust::alternates::{Alternates, Moveset, Outcome, movesets, run};
-use pvpoke_rust::battle::{Battle, Mulberry32, Policy, ShieldPolicy};
+use pvpoke_rust::alternates::{Alternates, Moveset, Outcome, PlayRow, movesets, run};
+use pvpoke_rust::battle::{
+    Battle, EventKind, Mulberry32, Policy, ShieldPolicy, Timeline, TimelineEvent,
+};
 use pvpoke_rust::pokemon::*;
 use pvpoke_rust::teamranker;
 
@@ -26,6 +28,7 @@ struct Case {
     species: [&'static str; 2],
     selected: [Moveset<'static>; 2],
     baits: [i32; 2],
+    plays: [Option<Play>; 2],
     start: [Start; 2],
     battle: Battle,
 }
@@ -79,7 +82,13 @@ impl Case {
                 hp: [1.0, 0.5][d.below(2)],
                 buffs: [0, 1].map(|_| d.below(3) as i32 - 1),
             };
-            (id, selected, d.below(3) as i32, start)
+            let mut slot = || d.below(selected.charged.len());
+            let play = Play {
+                shielded: slot(),
+                open: slot(),
+            };
+            let play = (d.flag() && selected.charged.len() > 1).then_some(play);
+            (id, selected, d.below(3) as i32, start, play)
         };
         let [a, b] = [side(), side()];
         let mut battle = Battle::new();
@@ -95,6 +104,7 @@ impl Case {
             selected: [a.1, b.1],
             baits: [a.2, b.2],
             start: [a.3, b.3],
+            plays: [a.4, b.4],
             battle,
         }
     }
@@ -110,9 +120,26 @@ impl Case {
         p
     }
 
-    /// The result of a battle that no other battle came before.
+    /// The selected play with the selected moveset, and no play with another one.
+    fn selected_plays(&self, movesets: [&Moveset; 2]) -> [Option<Play>; 2] {
+        [0, 1].map(|k| self.plays[k].filter(|_| *movesets[k] == self.selected[k]))
+    }
+
+    /// The result of a battle that no other battle came before, at the selected plays.
     fn alone(&self, movesets: [&Moveset; 2], baits: [i32; 2]) -> Outcome {
+        self.alone_with(movesets, baits, self.selected_plays(movesets))
+    }
+
+    fn alone_with(
+        &self,
+        movesets: [&Moveset; 2],
+        baits: [i32; 2],
+        plays: [Option<Play>; 2],
+    ) -> Outcome {
         let mut pk = [0, 1].map(|k| self.pokemon(k, movesets[k], baits[k]));
+        for (p, play) in pk.iter_mut().zip(plays) {
+            p.play = play;
+        }
         let mut b = self.battle.clone();
         for slot in 0..2 {
             b.set_new_pokemon(&mut pk, slot, slot).expect("slot");
@@ -126,7 +153,11 @@ impl Case {
     }
 
     fn run(&self, limit: usize) -> Alternates<'static> {
-        let pair = [0, 1].map(|k| self.pokemon(k, &self.selected[k], self.baits[k]));
+        let pair = [0, 1].map(|k| {
+            let mut p = self.pokemon(k, &self.selected[k], self.baits[k]);
+            p.play = self.plays[k];
+            p
+        });
         run(&self.battle, &pair, limit, battle_rating, |k, p| {
             start_energy(p, self.start[k].energy);
             Ok(())
@@ -158,6 +189,27 @@ const ALL_BAITS: [[i32; 2]; 9] = [
     [2, 2],
 ];
 
+/// Each order of two charged moves, and the choice of the battle logic.
+const ALL_PLAYS: [Option<[usize; 2]>; 5] =
+    [None, Some([0, 0]), Some([0, 1]), Some([1, 0]), Some([1, 1])];
+
+/// The results of the plays of each side with these movesets, each from a battle alone.
+fn plays_alone(case: &Case, movesets: [&Moveset; 2]) -> [Vec<(Option<[usize; 2]>, Outcome)>; 2] {
+    [0, 1].map(|k| {
+        let played = ALL_PLAYS.into_iter().filter(|play| {
+            // Without shields, the first move of a play is never used.
+            let used = |[a, b]: [usize; 2]| a == b || case.start[1 - k].shields > 0;
+            play.is_none_or(|slots| movesets[k].charged.len() > 1 && used(slots))
+        });
+        let result = |play: Option<[usize; 2]>| {
+            let mut plays = case.selected_plays(movesets);
+            plays[k] = play.map(|[shielded, open]| Play { shielded, open });
+            (play, case.alone_with(movesets, case.baits, plays))
+        };
+        played.map(result).collect()
+    })
+}
+
 /// Each rating of a row, and the baits of the selected movesets, against battles alone.
 fn check_rows(case: &Case, a: &Alternates) -> Result<(), String> {
     let baits = ALL_BAITS.map(|b| case.alone(case.selected.each_ref(), b));
@@ -171,7 +223,10 @@ fn check_rows(case: &Case, a: &Alternates) -> Result<(), String> {
             pair[k] = &row.moveset;
             let what = format!("side {k} {:?}", row.moveset);
             equal(&what, row.outcome, case.alone(pair, case.baits))?;
-            let all = ALL_BAITS.map(|b| case.alone(pair, b).rating);
+            let plays = plays_alone(case, pair);
+            let all: Vec<_> = (ALL_BAITS.iter().map(|&b| case.alone(pair, b).rating))
+                .chain(plays.iter().flatten().map(|(_, o)| o.rating))
+                .collect();
             let range = (all.iter().min(), all.iter().max());
             equal(&what, (Some(&row.lowest), Some(&row.highest)), range)?;
         }
@@ -186,6 +241,103 @@ fn an_alternate_result_is_the_battle_alone() {
         let result = check_rows(&case, &case.run(100_000));
         result.map_err(|e| format!("{case:?}: {e}"))
     });
+}
+
+#[test]
+fn a_play_is_the_battle_alone() {
+    check(0xA19, 120, |d| {
+        let case = Case::draw(d);
+        let a = case.run(0);
+        let alone = plays_alone(&case, case.selected.each_ref());
+        for (k, (side, alone)) in a.sides.iter().zip(alone).enumerate() {
+            equal("plays", side.plays.len(), alone.len())?;
+            let chosen: Vec<_> = side.plays.iter().filter(|p| p.selected).collect();
+            equal("selected plays", chosen.len(), 1)?;
+            equal(
+                "selected play",
+                chosen[0].outcome,
+                a.sides[k].rows[0].outcome,
+            )?;
+            equal("first play", side.plays[0].moves, None)?;
+            let key = |p: &PlayRow| [p.outcome.rating, -p.outcome.rating][1 - k];
+            if !side.plays[1..].is_sorted_by_key(key) {
+                return Err(format!("order of {:?}", side.plays));
+            }
+            for (play, outcome) in alone {
+                let moves = play.map(|slots| slots.map(|i| case.selected[k].charged[i]));
+                let row = side.plays.iter().find(|p| p.moves == moves);
+                equal(&format!("{moves:?}"), row.map(|r| r.outcome), Some(outcome))?;
+            }
+        }
+        Ok(())
+    });
+}
+
+/// Florges loses with the choice of the battle logic, which uses Chilling Water first, and wins with Moonblast.
+#[test]
+fn a_play_shows_the_result_of_the_other_charged_move() {
+    let mut pair = [
+        ("florges", "FAIRY_WIND", ["CHILLING_WATER", "MOONBLAST"]),
+        ("corsola_galarian", "ASTONISH", ["NIGHT_SHADE", "POWER_GEM"]),
+    ]
+    .map(|(id, fast, charged)| {
+        let mut p = built(id, &LEAGUE);
+        select_moveset(&mut p, Some(fast), Some(&charged), &LEAGUE).expect("moves");
+        p
+    });
+    let play = |moves: Option<[&'static str; 2]>, selected, rating, winner| PlayRow {
+        moves,
+        selected,
+        outcome: Outcome {
+            rating,
+            winner: Some(winner),
+        },
+    };
+    let run = |pair: &_| run(&Battle::new(), pair, 0, battle_rating, |_, _| Ok(())).expect("run");
+    let water = Some(["CHILLING_WATER"; 2]);
+    let moonblast = Some(["MOONBLAST"; 2]);
+    let a = run(&pair);
+    assert_eq!(
+        a.sides[0].plays,
+        [
+            play(None, true, 348, 1),
+            play(moonblast, false, 568, 0),
+            play(water, false, 348, 1),
+        ]
+    );
+    // The selected play gives the results of the run. Without shields, its first move does not count.
+    pair[0].play = Some(Play {
+        shielded: 0,
+        open: 1,
+    });
+    let a = run(&pair);
+    assert_eq!(a.baits[1][1], play(moonblast, true, 568, 0).outcome);
+    assert_eq!(a.sides[0].plays[1], play(moonblast, true, 568, 0));
+}
+
+/// The last move before a faint is the one of the play, when it is ready.
+#[test]
+fn a_fainting_pokemon_keeps_its_play() {
+    let mut pair = matchup(["florges", "medicham"]);
+    let charged = ["CHILLING_WATER", "MOONBLAST"];
+    select_moveset(&mut pair[0], None, Some(&charged), &LEAGUE).expect("moves");
+    pair[0].start_energy = 100;
+    set_start_hp_fraction(&mut pair[0], 0.01);
+    let first_move = |shielded| {
+        let mut pk = pair.clone();
+        pk[0].play = Some(Play { shielded, open: 0 });
+        let mut b = Battle::new();
+        for slot in 0..2 {
+            b.set_new_pokemon(&mut pk, slot, slot).expect("slot");
+        }
+        let mut timeline = Timeline::default();
+        b.simulate_observed(&mut pk, &mut timeline).expect("battle");
+        let used = |e: &&TimelineEvent| e.actor == 0 && matches!(e.kind, EventKind::Charged(_, _));
+        let event = timeline.events.iter().find(used).expect("a charged move");
+        event.name.to_string()
+    };
+    assert_eq!(first_move(0), "Chilling Water");
+    assert_eq!(first_move(1), "Moonblast");
 }
 
 #[test]
@@ -205,7 +357,14 @@ fn a_crossed_run_counts_each_pair_of_movesets() {
                 equal("beats", row.beats, Some(beats))?;
             }
         }
-        equal("battles", a.battles, x.len() * y.len() * 9)
+        let plays = plays_alone(&case, case.selected.each_ref());
+        let most = 9 * x.len() * y.len() + (x.len() + y.len() - 1) * 8;
+        let least = 9 * x.len() * y.len() + plays.iter().flatten().count() - 2;
+        equal(
+            "battles in range",
+            (least..=most).contains(&a.battles),
+            true,
+        )
     });
 }
 
@@ -224,8 +383,8 @@ fn a_run_stays_in_its_limit() {
     let b = Battle::new();
     // Whether the rows of each side that are not selected have `beats`.
     for (species, limit, counted) in [
-        (["azumarill", "medicham"], 648, [true, true]),
-        (["azumarill", "medicham"], 647, [false, false]),
+        (["azumarill", "medicham"], 784, [true, true]),
+        (["azumarill", "medicham"], 783, [false, false]),
         (["smeargle", "medicham"], 10_000, [true, false]),
         (["mew", "mew"], 100_000, [false, false]),
         (["azumarill", "medicham"], 0, [false, false]),
@@ -234,7 +393,7 @@ fn a_run_stays_in_its_limit() {
         let pair = matchup(species);
         let a = run(&b, &pair, limit, battle_rating, |_, _| Ok(())).expect("run");
         let what = format!("{species:?} {limit}: {} battles", a.battles);
-        assert!(a.battles <= limit.max(9), "{what}");
+        assert!(a.battles <= limit.max(17), "{what}");
         for (k, side) in a.sides.iter().enumerate() {
             assert!(side.movesets >= movesets(&pair[k]).count(), "{what}");
             let kept = side.rows.len() == 1 && side.rows[0].selected;

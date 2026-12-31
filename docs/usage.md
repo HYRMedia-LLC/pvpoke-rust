@@ -31,13 +31,17 @@ Set `Battle::policy` to replace the shield, charged move, or stat change decisio
 
 ## See what can change a matchup
 
-`alternates::run` plays one matchup with each moveset of both Pokémon and each bait mode.
+`alternates::run` plays one matchup with each moveset of both Pokémon, each bait mode, and each play of the charged moves.
 A moveset is a fast move with two charged moves of the pools, or with the only charged move.
 
-1. Prepare two Pokémon with their selected moves, bait mode, shields and start values. Do not play a battle with them.
+1. Prepare two Pokémon with their selected moves, bait mode, `play`, shields and start values. Do not play a battle with them.
 2. Create a `Battle` with the league and the `policy`.
 3. Call `run` with a limit for the number of battles and a rating formula: `|p, opponent| p.battle_rating(Some(opponent))` for the rating of a `Battle`, or `teamranker::rating` for the rating of a matrix. Use the last argument to set a start value that depends on the moves.
-4. Read `baits` for the selected moves with each bait mode, and `sides` for the movesets of each Pokémon.
+4. Read `baits` for the selected moves with each bait mode, and `sides` for the movesets and the plays of each Pokémon.
+
+A `Play` names the charged move to use while the opponent has shields, and the one to use after that.
+PvPoke's battle logic does not always select the move that wins. The `plays` of a side show the result of each other choice.
+Set `Pokemon::play` to use a play in a battle of your own.
 
 Each rating is the rating of slot 0. Above 500, slot 0 wins. The movesets that change the winner come first.
 Read the `winner` of a result, because ratings are rounded down: 499 and 500 do not tell the winner.
