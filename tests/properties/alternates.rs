@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use pvpoke_rust::alternates::{Alternates, Moveset, Outcome, movesets, run};
 use pvpoke_rust::battle::{Battle, Mulberry32, Policy, ShieldPolicy};
 use pvpoke_rust::pokemon::*;
+use pvpoke_rust::teamranker;
 
 use crate::draws::{Draws, check};
 use crate::{GM, built};
@@ -103,7 +104,6 @@ impl Case {
         select_moveset(&mut p, Some(m.fast), Some(&m.charged), &LEAGUE).expect("moveset");
         let start = self.start[k];
         p.set_shields(start.shields);
-        start_energy(&mut p, start.energy);
         set_start_hp_fraction(&mut p, start.hp);
         p.start_stat_buffs = start.buffs;
         p.bait_shields = bait;
@@ -116,6 +116,7 @@ impl Case {
         let mut b = self.battle.clone();
         for slot in 0..2 {
             b.set_new_pokemon(&mut pk, slot, slot).expect("slot");
+            start_energy(&mut pk[slot], self.start[slot].energy);
         }
         b.simulate(&mut pk).expect("battle");
         Outcome {
@@ -126,7 +127,7 @@ impl Case {
 
     fn run(&self, limit: usize) -> Alternates<'static> {
         let pair = [0, 1].map(|k| self.pokemon(k, &self.selected[k], self.baits[k]));
-        run(&self.battle, &pair, limit, |k, p| {
+        run(&self.battle, &pair, limit, battle_rating, |k, p| {
             start_energy(p, self.start[k].energy);
             Ok(())
         })
@@ -139,6 +140,10 @@ fn equal<T: PartialEq + std::fmt::Debug>(what: &str, got: T, want: T) -> Result<
         return Ok(());
     }
     Err(format!("{what}: {got:?} is not {want:?}"))
+}
+
+fn battle_rating(p: &Pokemon, opponent: &Pokemon) -> i32 {
+    p.battle_rating(Some(opponent))
 }
 
 const ALL_BAITS: [[i32; 2]; 9] = [
@@ -226,7 +231,7 @@ fn a_run_stays_in_its_limit() {
         (["azumarill", "medicham"], 0, [false, false]),
     ] {
         let pair = matchup(species);
-        let a = run(&b, &pair, limit, |_, _| Ok(())).expect("run");
+        let a = run(&b, &pair, limit, battle_rating, |_, _| Ok(())).expect("run");
         let what = format!("{species:?} {limit}: {} battles", a.battles);
         assert!(a.battles <= limit.max(9), "{what}");
         for (k, side) in a.sides.iter().enumerate() {
@@ -250,7 +255,7 @@ fn a_selected_moveset_with_one_charged_move_counts_in_the_limit() {
         select_moveset(&mut p, None, Some(&["MOONBLAST"]), &LEAGUE).expect("moves");
         p
     });
-    let a = run(&Battle::new(), &pair, 100_000, |_, _| Ok(())).expect("run");
+    let a = run(&Battle::new(), &pair, 100_000, battle_rating, |_, _| Ok(())).expect("run");
     assert!(a.battles <= 100_000, "{} battles", a.battles);
     for (side, p) in a.sides.iter().zip(&pair) {
         assert_eq!(side.movesets, movesets(p).count() + 1);
@@ -265,7 +270,7 @@ fn a_selected_moveset_outside_the_pools_counts_in_the_limit() {
     for change in [&twice as &dyn Fn(&mut Pokemon), &empty] {
         let mut pair = matchup(["azumarill", "medicham"]);
         change(&mut pair[0]);
-        let a = run(&Battle::new(), &pair, 648, |_, _| Ok(())).expect("run");
+        let a = run(&Battle::new(), &pair, 648, battle_rating, |_, _| Ok(())).expect("run");
         assert!(a.battles <= 648, "{} battles", a.battles);
         assert_eq!(a.sides[0].movesets, movesets(&pair[0]).count() + 1);
     }
@@ -279,7 +284,7 @@ fn a_mega_with_an_empty_slot_keeps_its_extra_move() {
     let extra = p.extra_charged_move_pool[0];
     p.charged_moves.set(1, None);
     p.charged_moves.set(2, Some(extra));
-    let a = run(&Battle::new(), &pair, 100_000, |_, _| Ok(())).expect("run");
+    let a = run(&Battle::new(), &pair, 100_000, battle_rating, |_, _| Ok(())).expect("run");
     assert_eq!(a.sides[0].rows.len(), movesets(&pair[0]).count() + 1);
 
     // A row is the battle alone, with the extra move.
@@ -304,13 +309,26 @@ fn a_tie_below_500_is_not_a_win() {
         select_moveset(p, Some(fast), Some(&charged), &LEAGUE).expect("moves");
         p.set_shields(2);
     }
-    let a = run(&Battle::new(), &pair, 100_000, |_, _| Ok(())).expect("run");
+    let a = run(&Battle::new(), &pair, 100_000, battle_rating, |_, _| Ok(())).expect("run");
     let own = a.sides[1].rows.iter().find(|r| r.selected).expect("row");
     let tie = Outcome {
         rating: 499,
         winner: None,
     };
     assert_eq!(own.outcome, tie);
+}
+
+#[test]
+fn a_run_rates_as_the_caller_does() {
+    let pair = matchup(["sableye", "annihilape"]).map(|mut p| {
+        p.set_shields(1);
+        p
+    });
+    let rating = |rate| {
+        let a = run(&Battle::new(), &pair, 0, rate, |_, _| Ok(())).expect("run");
+        a.sides[0].rows[0].outcome.rating
+    };
+    assert_eq!(rating(battle_rating), rating(teamranker::rating) + 1);
 }
 
 #[test]
@@ -335,6 +353,7 @@ fn rows_that_change_the_winner_come_first() {
         &Battle::new(),
         &matchup(["charizard", "dewgong"]),
         100_000,
+        battle_rating,
         |_, _| Ok(()),
     )
     .expect("run");

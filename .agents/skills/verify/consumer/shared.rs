@@ -155,9 +155,13 @@ fn matchup<'gm>(gm: &'gm GameMaster, ids: [&str; 2]) -> Result<[Pokemon<'gm>; 2]
     Ok(pair)
 }
 
+fn battle_rating(p: &Pokemon, opponent: &Pokemon) -> i32 {
+    p.battle_rating(Some(opponent))
+}
+
 fn alternate_results(gm: &GameMaster) -> Result<()> {
     let pair = matchup(gm, ["charizard", "dewgong"])?;
-    let found = alternates::run(&Battle::new(), &pair, 100_000, |_, _| Ok(()))?;
+    let found = alternates::run(&Battle::new(), &pair, 100_000, battle_rating, |_, _| Ok(()))?;
     let [own, other] = found.sides.each_ref().map(|s| s.movesets);
     println!("charizard {own} x dewgong {other}");
     expect("crossed battles", &found.battles, &(own * other * 9))?;
@@ -178,7 +182,7 @@ fn alternate_results(gm: &GameMaster) -> Result<()> {
     }
 
     let pair = matchup(gm, ["smeargle", "mew"])?;
-    let found = alternates::run(&Battle::new(), &pair, 100_000, |_, _| Ok(()))?;
+    let found = alternates::run(&Battle::new(), &pair, 100_000, battle_rating, |_, _| Ok(()))?;
     expect("smeargle rows", &found.sides[0].rows.len(), &1)?;
     expect("mew rows", &found.sides[1].rows.len(), &found.sides[1].movesets)?;
     expect("in the limit", &(found.battles <= 100_000), &true)

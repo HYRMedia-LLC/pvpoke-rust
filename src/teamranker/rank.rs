@@ -7,7 +7,7 @@ use super::matrix::{MatrixPoints, matrix_points};
 use super::traits::moveset_string;
 use super::{
     DEFAULT_LEVEL_CAP, Error, RATING_DIRECTION, SCORE_MID, Settings, apply_settings_to_pokemon,
-    average_shield_rating, cmp_f64, match_rating, matchup_scores, meta_weight,
+    average_shield_rating, cmp_f64, matchup_scores, meta_weight, rating,
 };
 use crate::battle::{Battle, Timeline, TimelineEvent};
 use crate::damage::Type;
@@ -364,8 +364,8 @@ impl<'a> Ranker<'a> {
                 run.battle.simulate(pk)?;
             }
             let (x, y) = (&pk[p], &pk[o]);
-            rated[k] = match_rating(x.hp, x.stats.hp, y.hp, y.stats.hp);
-            op_sum += f64::from(match_rating(y.hp, y.stats.hp, x.hp, x.stats.hp));
+            rated[k] = rating(x, y);
+            op_sum += f64::from(rating(y, x));
         }
         Ok(BattleRatings {
             rated: match self.shield_mode {

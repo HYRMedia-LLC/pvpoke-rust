@@ -139,11 +139,11 @@ pub fn meta_weight(score: f64, alternative_score: f64, is_meta: bool) -> (f64, f
     }
 }
 
-/// The battle rating of a Pokemon: floor((its HP share + the opponent's lost HP share) * 500). Both max HP
-/// values are positive.
-fn match_rating(self_hp: i32, self_max: i32, opp_hp: i32, opp_max: i32) -> i32 {
-    let health = f64::from(self_hp) / f64::from(self_max);
-    let damage = f64::from(opp_max - opp_hp) / f64::from(opp_max);
+/// The rating of a Pokemon in a matrix, after a battle: floor((its HP share + the opponent's lost HP share) * 500).
+/// Both max HP values are positive.
+pub fn rating(p: &Pokemon, opponent: &Pokemon) -> i32 {
+    let health = f64::from(p.hp) / f64::from(p.stats.hp);
+    let damage = f64::from(opponent.stats.hp - opponent.hp) / f64::from(opponent.stats.hp);
     ((health + damage) * RATING_SCALE).floor() as i32
 }
 
