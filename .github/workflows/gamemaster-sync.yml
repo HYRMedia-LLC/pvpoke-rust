@@ -94,7 +94,7 @@ jobs:
           else
             git push origin "HEAD:refs/heads/$branch"
           fi
-          # GitHub can hold the pull_request run for approval when the job token opens a PR.
+          # GitHub holds the pull_request run for approval when the job token opens a PR. This run sets the required statuses.
           gh workflow run ci.yml --ref "$branch"
           run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           body="Review the [upstream changes](https://github.com/pvpoke/pvpoke/compare/$old...$SHA), including any changes to the JavaScript engine."
@@ -102,5 +102,17 @@ jobs:
           if [[ "$CHECKS" != success ]]; then
             body="$body Fix the failed checks before merging."
           fi
-          gh pr create --base main --head "$branch" --title "data: sync gamemaster to PvPoke ${SHA:0:12}" --body "$body"
+          url=$(gh pr create --base main --head "$branch" --title "data: sync gamemaster to PvPoke ${SHA:0:12}" --body "$body")
+          echo "$url"
           [[ "$CHECKS" == success ]]
+          # Close the open sync PRs with older data. The new PR replaces them.
+          prs=$(gh pr list --state open --author app/github-actions --limit 100 --json number,headRefName \
+            --jq '.[] | select(.headRefName | startswith("sync/gamemaster-")) | "\(.number) \(.headRefName)"')
+          while read -r number head; do
+            if [[ -z "$number" || "$head" == "$branch" ]]; then continue; fi
+            commit=$(gh api "repos/$GITHUB_REPOSITORY/contents/data/SOURCE.json?ref=$head" \
+              -H 'Accept: application/vnd.github.raw+json' | jq -er .commit)
+            order=$(gh api "repos/pvpoke/pvpoke/compare/$commit...$SHA" --jq .status)
+            if [[ "$order" != ahead ]]; then continue; fi
+            gh pr close "$number" --comment "$url replaces this pull request. Its PvPoke commit ${SHA:0:12} comes after ${commit:0:12}."
+          done <<<"$prs"
