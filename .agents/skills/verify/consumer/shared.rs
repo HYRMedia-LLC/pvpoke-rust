@@ -159,7 +159,7 @@ fn alternate_results(gm: &GameMaster) -> Result<()> {
     let pair = matchup(gm, ["charizard", "dewgong"])?;
     let found = alternates::run(&Battle::new(), &pair, 100_000, |_, _| Ok(()))?;
     let [own, other] = found.sides.each_ref().map(|s| s.movesets);
-    println!("charizard {own} x dewgong {other}: {:?}", found.totals);
+    println!("charizard {own} x dewgong {other}");
     expect("crossed battles", &found.battles, &(own * other * 9))?;
     // The first row of each side, played alone, has the same rating.
     for (slot, side) in found.sides.iter().enumerate() {
