@@ -36,7 +36,7 @@ A moveset is a fast move with two charged moves of the pools, or with the only c
 
 1. Prepare two Pokémon with their selected moves, bait mode, shields and start values. Do not play a battle with them.
 2. Create a `Battle` with the league and the `policy`.
-3. Call `run` with a limit for the number of battles. Use the last argument to set a start value that depends on the moves.
+3. Call `run` with a limit for the number of battles and a rating formula: `|p, opponent| p.battle_rating(Some(opponent))` for the rating of a `Battle`, or `teamranker::rating` for the rating of a matrix. Use the last argument to set a start value that depends on the moves.
 4. Read `baits` for the selected moves with each bait mode, and `sides` for the movesets of each Pokémon.
 
 Each rating is the rating of slot 0. Above 500, slot 0 wins. The movesets that change the winner come first.

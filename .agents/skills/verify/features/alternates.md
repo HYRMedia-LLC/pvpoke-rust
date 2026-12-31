@@ -10,7 +10,7 @@ Play one matchup with each moveset and each bait mode of both Pokémon.
 
 ## How to get to it (user POV)
 
-- Call `alternates::run` with two prepared Pokémon and a limit.
+- Call `alternates::run` with two prepared Pokémon, a limit and a rating formula.
 - Call `alternates::movesets` to list the movesets only.
 
 ## Driving it with drive-api.sh
