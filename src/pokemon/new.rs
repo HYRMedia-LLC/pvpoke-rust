@@ -116,6 +116,7 @@ fn without_moves<'gm>(
         is_custom: false,
         auto_level: false,
         bait_shields: 1,
+        play: None,
         faint_source: None,
         turns_to_ko: -1.0,
         shields_used: 0,

@@ -74,6 +74,16 @@ impl ChargedSlots {
     }
 }
 
+/// How a Pokemon uses its charged moves, by charged slot. It waits for the energy of the move. A ready move that
+/// knocks out an opponent without shields goes first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Play {
+    /// The slot to use while the opponent has shields.
+    pub shielded: usize,
+    /// The slot to use when the opponent has no shields.
+    pub open: usize,
+}
+
 /// The selected charged moves sorted for use (`reset_moves`): the first one is the bait move.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ActiveMoves {

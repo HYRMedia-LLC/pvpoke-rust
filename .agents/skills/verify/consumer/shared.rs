@@ -164,7 +164,8 @@ fn alternate_results(gm: &GameMaster) -> Result<()> {
     let found = alternates::run(&Battle::new(), &pair, 100_000, battle_rating, |_, _| Ok(()))?;
     let [own, other] = found.sides.each_ref().map(|s| s.movesets);
     println!("charizard {own} x dewgong {other}");
-    expect("crossed battles", &found.battles, &(own * other * 9))?;
+    println!("battles {}", found.battles);
+    expect("crossed battles", &(found.battles > own * other * 9), &true)?;
     // The first row of each side, played alone, has the same rating.
     for (slot, side) in found.sides.iter().enumerate() {
         let row = &side.rows[0];
@@ -180,6 +181,23 @@ fn alternate_results(gm: &GameMaster) -> Result<()> {
         battle.simulate(&mut alone)?;
         expect("the battle alone", &battle.battle_ratings()[0], &row.outcome.rating)?;
     }
+
+    let mut pair = matchup(gm, ["florges", "corsola_galarian"])?;
+    let arena = Arena::new(1500, 50.0);
+    let moves = ["CHILLING_WATER", "MOONBLAST"];
+    select_moveset(&mut pair[0], Some("FAIRY_WIND"), Some(&moves), &arena)?;
+    let moves = ["NIGHT_SHADE", "POWER_GEM"];
+    select_moveset(&mut pair[1], Some("ASTONISH"), Some(&moves), &arena)?;
+    pair.iter_mut().for_each(|p| p.set_shields(0));
+    let found = alternates::run(&Battle::new(), &pair, 0, battle_rating, |_, _| Ok(()))?;
+    let plays = found.sides[0].plays.iter();
+    let plays: Vec<_> = plays.map(|p| (p.moves, p.outcome.winner)).collect();
+    let want = vec![
+        (None, Some(1)),
+        (Some(["MOONBLAST"; 2]), Some(0)),
+        (Some(["CHILLING_WATER"; 2]), Some(1)),
+    ];
+    expect("florges plays", &plays, &want)?;
 
     let pair = matchup(gm, ["smeargle", "mew"])?;
     let found = alternates::run(&Battle::new(), &pair, 100_000, battle_rating, |_, _| Ok(()))?;

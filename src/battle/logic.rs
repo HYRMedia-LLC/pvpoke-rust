@@ -106,6 +106,10 @@ pub(crate) fn decide_action(
         return None;
     }
 
+    if let Some(m) = play_move(b, pk, p, o) {
+        return (pk[p].energy >= pk[p].mv(m).energy()).then_some(m);
+    }
+
     if let Some(m) = gulp_move(&pk[p], &pk[o]) {
         return Some(m);
     }
@@ -198,6 +202,20 @@ fn lethal_move(b: &mut Battle, pk: &[Pokemon], p: usize, o: usize) -> Option<Mov
         }
     }
     None
+}
+
+/// The next charged move of the play of p: a ready move that knocks out o, else the one for the shields of o.
+fn play_move(b: &mut Battle, pk: &[Pokemon], p: usize, o: usize) -> Option<MoveId> {
+    let (poke, opponent) = (&pk[p], &pk[o]);
+    let play = poke.play?;
+    if opponent.shields > 0 {
+        return poke.charged_moves.get(play.shielded);
+    }
+    let mut ready =
+        (poke.active_charged_moves.iter()).filter(|&m| poke.energy >= poke.mv(m).energy());
+    ready
+        .find(|&m| b.damage(pk, p, o, m) >= opponent.hp)
+        .or_else(|| poke.charged_moves.get(play.open))
 }
 
 /// Cramorant: use Dive or Surf to gulp.

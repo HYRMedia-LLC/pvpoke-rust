@@ -1,11 +1,12 @@
-//! The alternate results of one matchup: every moveset of both Pokemon with every bait mode.
+//! The alternate results of one matchup: every moveset of both Pokemon, every bait mode, and every order in which
+//! they can use their charged moves.
 //!
 //! PvPoke has no such page, so this module is not a port. It adds no battle rule: each result is the result of
-//! `Battle::simulate` for that moveset and bait. Only the moves and the baits change. The level, the start values,
-//! the shields and the `Policy` stay as the caller set them.
+//! `Battle::simulate` for that moveset, bait and `Play`. Only these change. The level, the start values, the shields
+//! and the `Policy` stay as the caller set them.
 
 use crate::battle::{Battle, Error};
-use crate::pokemon::{Arena, Move, MoveId, Pokemon, select_moveset};
+use crate::pokemon::{Arena, Move, MoveId, Play, Pokemon, select_moveset};
 
 /// The bait modes of `Pokemon::bait_shields`: 0 is off, 1 is selective and 2 is always. A Pokemon that always
 /// baits also makes the opponent shield (`would_shield`), so 2 shows the result when each bait works.
@@ -41,7 +42,8 @@ pub struct Row<'gm> {
     pub selected: bool,
     /// Against the selected moveset of the other side, at the selected baits.
     pub outcome: Outcome,
-    /// The lowest and the highest rating over all baits, against the selected moveset of the other side.
+    /// The lowest and the highest rating over all baits and over all plays of both sides, against the selected
+    /// moveset of the other side.
     pub lowest: i32,
     pub highest: i32,
     /// The movesets of the other side that this one beats at the selected baits. `None` when it did not play all of
@@ -49,11 +51,25 @@ pub struct Row<'gm> {
     pub beats: Option<usize>,
 }
 
-/// The movesets of one Pokemon.
+/// The result of one way to use the selected charged moves, against the selected play and at the selected baits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlayRow<'gm> {
+    /// The ids of the moves to use while the other side has shields and after that. `None` is the choice of the
+    /// battle logic.
+    pub moves: Option<[&'gm str; 2]>,
+    /// The play that the Pokemon had before the run.
+    pub selected: bool,
+    pub outcome: Outcome,
+}
+
+/// The movesets and the plays of one Pokemon.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Side<'gm> {
     /// First the movesets that change the winner, then the others; in each part the best one for this side first.
     pub rows: Vec<Row<'gm>>,
+    /// First the choice of the battle logic, then the best play for this side first. With one charged move, or with
+    /// another side that has no shields, some plays are the same battle, so they are not here.
+    pub plays: Vec<PlayRow<'gm>>,
     /// The number of movesets that the Pokemon can have, with the selected one. With more movesets than rows, only
     /// the selected one ran.
     pub movesets: usize,
@@ -69,8 +85,9 @@ pub struct Alternates<'gm> {
     pub battles: usize,
 }
 
-/// Plays `pair` with the movesets and the bait modes of both sides, in at most `limit` battles, but always with the
-/// baits of the selected movesets. The selected moves and baits are the ones that `pair` has. The caller sets the
+/// Plays `pair` with the movesets, the bait modes and the plays of both sides, in at most `limit` battles, but always
+/// with the baits and the plays of the selected movesets. The selected moves, baits and plays are the ones that
+/// `pair` has. The other movesets of a side with a selected play use the choice of the battle logic. The caller sets the
 /// start values and the shields of `pair`, and the league, the policy and the random source of `battle`.
 /// `prepare` gets the slot and the Pokemon of each battle, for a start value that depends on the moves, such as the
 /// energy of some turns of fast moves. The Pokemon has the form and the moves with which it starts the battle.
@@ -89,7 +106,9 @@ pub fn run<'gm>(
     prepare: impl Fn(usize, &mut Pokemon<'gm>) -> Result<(), Error>,
 ) -> Result<Alternates<'gm>, Error> {
     let movesets = [count(&pair[0]), count(&pair[1])];
-    let plan = Plan::new(movesets, limit);
+    let shields = [pair[1].starting_shields, pair[0].starting_shields];
+    let pair = &[0, 1].map(|k| with_play(&pair[k], pair[k].play, shields[k]));
+    let plan = Plan::new(movesets, most_plays(pair, shields), limit);
     let league = Arena::new(battle.cp, battle.level_cap);
     let sides = [
         Builds::new(&pair[0], plan.varies[0], &league)?,
@@ -98,8 +117,13 @@ pub fn run<'gm>(
     let baits = [selected_bait(&pair[0]), selected_bait(&pair[1])];
     let mut tallies = sides.each_ref().map(|s| vec![Tally::default(); s.len()]);
     let mut selected = BaitOutcomes::default();
-    let mut battles = 0;
-    let mut battle = battle.clone();
+    let mut ways = [Vec::new(), Vec::new()];
+    let mut runner = Runner {
+        battle: battle.clone(),
+        rate,
+        prepare,
+        battles: 0,
+    };
 
     for i in 0..sides[0].len() {
         for j in 0..sides[1].len() {
@@ -108,46 +132,58 @@ pub fn run<'gm>(
                 continue;
             }
             let pokemon = [&sides[0].pokemon[i], &sides[1].pokemon[j]];
-            let played = play(&mut battle, pokemon, rate, &prepare)?;
-            battles += BAIT_PAIRS;
+            let played = runner.play_baits(pokemon)?;
             let winner = played[baits[0]][baits[1]].winner;
             tallies[0][i].beats += usize::from(winner == Some(0));
             tallies[1][j].beats += usize::from(winner == Some(1));
-            if at_selected[1] {
-                tallies[0][i].played = played;
+            if at_selected == [false, false] {
+                continue;
             }
-            if at_selected[0] {
-                tallies[1][j].played = played;
+            let plays = runner.play_plays(pokemon, baits, shields)?;
+            let result = Tally::new(played[baits[0]][baits[1]], &played, &plays);
+            for (k, at) in [(0, i), (1, j)] {
+                if at_selected[1 - k] {
+                    let tally = &mut tallies[k][at];
+                    *tally = Tally {
+                        beats: tally.beats,
+                        ..result
+                    };
+                }
             }
             if at_selected == [true, true] {
                 selected = played;
+                ways = plays;
             }
         }
     }
 
     let winner = selected[baits[0]][baits[1]].winner;
-    let side = |k: usize| {
+    let mut ways = ways.into_iter();
+    let sides = [0, 1].map(|k| {
         let all = sides[1 - k].len() == movesets[1 - k];
         let mut rows: Vec<Row> = (sides[k].pokemon.iter().zip(&tallies[k]).enumerate())
             .map(|(i, (p, t))| {
                 let selected = i == sides[k].selected;
-                row(p, t, baits, selected, all && (plan.crossed || selected))
+                row(p, t, selected, all && (plan.crossed || selected))
             })
             .collect();
-        rows.sort_by_key(|row| {
-            let Outcome { rating, winner: w } = row.outcome;
-            (w == winner, if k == 0 { -rating } else { rating })
-        });
+        rows.sort_by_key(|row| (row.outcome.winner == winner, best_first(k, row.outcome)));
         Side {
             rows,
+            plays: ways.next().unwrap_or_default(),
             movesets: movesets[k],
         }
-    };
+    });
     Ok(Alternates {
         baits: selected,
-        sides: [side(0), side(1)],
-        battles,
+        sides,
+        battles: runner.battles,
     })
+}
+
+/// The sort key that puts the best result for side k first.
+fn best_first(k: usize, o: Outcome) -> i32 {
+    if k == 0 { -o.rating } else { o.rating }
 }
 
 /// Which movesets a run plays.
@@ -159,15 +195,23 @@ struct Plan {
 }
 
 impl Plan {
-    fn new(movesets: [usize; 2], limit: usize) -> Plan {
-        // The selected movesets always play.
-        let pairs = (limit / BAIT_PAIRS).max(1);
+    /// `plays` is the most battles for the plays of one pair of movesets.
+    fn new(movesets: [usize; 2], plays: usize, limit: usize) -> Plan {
         let mut varies = [true; 2];
         loop {
             let [a, b] = [0, 1].map(|k| if varies[k] { movesets[k] } else { 1 });
-            // A side that does not vary makes the cross the same battles as one side at a time.
-            let crossed = a.saturating_mul(b) <= pairs;
-            if crossed || a + b - 1 <= pairs {
+            // The pairs with a selected moveset. Only these play the plays.
+            let lines = a + b - 1;
+            let fits = |pairs: usize| {
+                pairs
+                    .saturating_mul(BAIT_PAIRS)
+                    .saturating_add(lines * plays)
+                    <= limit
+            };
+            // A side that does not vary makes the cross the same battles as one side at a time. The selected
+            // movesets always play.
+            let crossed = lines == 1 || fits(a.saturating_mul(b));
+            if crossed || fits(lines) {
                 return Plan { varies, crossed };
             }
             varies[usize::from(b > a)] = false;
@@ -194,6 +238,7 @@ impl<'gm> Builds<'gm> {
                 continue;
             }
             let mut build = p.clone();
+            build.play = None;
             // An empty slot refuses the selection of the other one, so the pair goes into no slots, and the extra
             // charged move of a Mega comes back after it.
             let extra = std::mem::take(&mut build.charged_moves).get(2);
@@ -215,60 +260,165 @@ impl<'gm> Builds<'gm> {
     }
 }
 
-/// The results of one moveset.
+/// The results of one moveset. All but `beats` are against the selected moveset of the other side.
 #[derive(Clone, Copy, Default)]
 struct Tally {
-    /// Against the selected moveset of the other side.
-    played: BaitOutcomes,
+    outcome: Outcome,
+    lowest: i32,
+    highest: i32,
     beats: usize,
 }
 
-/// Plays one pair of movesets with all baits. Each battle starts from a copy of both Pokemon and an empty
-/// battle, because a battle can change their form and their moves for the next one.
-fn play<'gm>(
-    battle: &mut Battle,
-    pair: [&Pokemon<'gm>; 2],
-    rate: fn(&Pokemon, &Pokemon) -> i32,
-    prepare: &impl Fn(usize, &mut Pokemon<'gm>) -> Result<(), Error>,
-) -> Result<BaitOutcomes, Error> {
-    let rng = battle.rng;
-    let mut played = BaitOutcomes::default();
-    for (own, row) in played.iter_mut().enumerate() {
-        for (other, outcome) in row.iter_mut().enumerate() {
-            let mut pk = pair.map(Pokemon::clone);
-            battle.clear_pokemon();
-            battle.rng = rng;
-            for (slot, bait) in [own, other].into_iter().enumerate() {
-                battle.set_new_pokemon(&mut pk, slot, slot)?;
-                prepare(slot, &mut pk[slot])?;
-                pk[slot].bait_shields = bait as i32;
-            }
-            battle.simulate(&mut pk)?;
-            *outcome = Outcome {
-                rating: rate(&pk[0], &pk[1]),
-                winner: battle.winner().slot,
-            };
+impl Tally {
+    fn new(outcome: Outcome, baits: &BaitOutcomes, plays: &[Vec<PlayRow>; 2]) -> Tally {
+        let plays = || plays.iter().flatten().map(|p| p.outcome.rating);
+        let ratings = || baits.as_flattened().iter().map(|o| o.rating).chain(plays());
+        Tally {
+            outcome,
+            lowest: ratings().min().unwrap_or_default(),
+            highest: ratings().max().unwrap_or_default(),
+            beats: 0,
         }
     }
-    battle.rng = rng;
-    Ok(played)
+}
+
+/// Plays the battles of a run and counts them.
+struct Runner<F> {
+    battle: Battle,
+    rate: fn(&Pokemon, &Pokemon) -> i32,
+    prepare: F,
+    battles: usize,
+}
+
+impl<F> Runner<F> {
+    /// Plays one battle. It starts from a copy of both Pokemon and an empty battle, because a battle can change their
+    /// form and their moves for the next one.
+    fn play<'gm>(
+        &mut self,
+        pair: [&Pokemon<'gm>; 2],
+        baits: [usize; 2],
+        plays: [Option<Play>; 2],
+    ) -> Result<Outcome, Error>
+    where
+        F: Fn(usize, &mut Pokemon<'gm>) -> Result<(), Error>,
+    {
+        let rng = self.battle.rng;
+        let mut pk = pair.map(Pokemon::clone);
+        self.battle.clear_pokemon();
+        for slot in 0..2 {
+            self.battle.set_new_pokemon(&mut pk, slot, slot)?;
+            (self.prepare)(slot, &mut pk[slot])?;
+            pk[slot].bait_shields = baits[slot] as i32;
+            pk[slot].play = plays[slot];
+        }
+        self.battle.simulate(&mut pk)?;
+        self.battle.rng = rng;
+        self.battles += 1;
+        Ok(Outcome {
+            rating: (self.rate)(&pk[0], &pk[1]),
+            winner: self.battle.winner().slot,
+        })
+    }
+
+    /// Plays one pair of movesets with all baits.
+    fn play_baits<'gm>(&mut self, pair: [&Pokemon<'gm>; 2]) -> Result<BaitOutcomes, Error>
+    where
+        F: Fn(usize, &mut Pokemon<'gm>) -> Result<(), Error>,
+    {
+        let mut played = BaitOutcomes::default();
+        for (own, row) in played.iter_mut().enumerate() {
+            for (other, outcome) in row.iter_mut().enumerate() {
+                *outcome = self.play(pair, [own, other], pair.map(|p| p.play))?;
+            }
+        }
+        Ok(played)
+    }
+
+    /// Plays one pair of movesets with all plays of each side against the selected play of the other. `shields` are
+    /// the ones that each side attacks.
+    fn play_plays<'gm>(
+        &mut self,
+        pair: [&Pokemon<'gm>; 2],
+        baits: [usize; 2],
+        shields: [i32; 2],
+    ) -> Result<[Vec<PlayRow<'gm>>; 2], Error>
+    where
+        F: Fn(usize, &mut Pokemon<'gm>) -> Result<(), Error>,
+    {
+        let mut found = [Vec::new(), Vec::new()];
+        for (k, rows) in found.iter_mut().enumerate() {
+            let p = pair[k];
+            for play in plays(p, shields[k]) {
+                let mut both = pair.map(|p| p.play);
+                both[k] = play;
+                rows.push(PlayRow {
+                    moves: play.map(|play| [play.shielded, play.open].map(|slot| slot_id(p, slot))),
+                    selected: play == p.play,
+                    outcome: self.play(pair, baits, both)?,
+                });
+            }
+            rows.sort_by_key(|row| (row.moves.is_some(), best_first(k, row.outcome)));
+        }
+        Ok(found)
+    }
+}
+
+/// The plays of p against a side with `shields`: the choice of the battle logic, and with two or more charged moves
+/// each one while the shields are up with each one after that.
+fn plays(p: &Pokemon, shields: i32) -> Vec<Option<Play>> {
+    let slots: Vec<usize> = (p.charged_moves.iter().enumerate())
+        .filter(|&(slot, m)| {
+            m.is_some() && p.charged_moves.iter().position(|other| other == m) == Some(slot)
+        })
+        .map(|(slot, _)| slot)
+        .collect();
+    let mut plays = vec![None];
+    if slots.len() > 1 {
+        for &open in &slots {
+            let before = if shields > 0 { &slots[..] } else { &[open] };
+            plays.extend(before.iter().map(|&shielded| Some(Play { shielded, open })));
+        }
+    }
+    plays
+}
+
+/// p with this play. Against no shields, only the second move of a play counts.
+fn with_play<'gm>(p: &Pokemon<'gm>, play: Option<Play>, shields: i32) -> Pokemon<'gm> {
+    let mut p = p.clone();
+    p.play = play.map(|play| Play {
+        shielded: if shields > 0 {
+            play.shielded
+        } else {
+            play.open
+        },
+        ..play
+    });
+    p
+}
+
+/// The most battles for the plays of one pair of movesets.
+fn most_plays(pair: &[Pokemon; 2], shields: [i32; 2]) -> usize {
+    let most = |k: usize| {
+        let extra = usize::from(pair[k].charged_moves.get(2).is_some());
+        let moves = (2 + extra).max(pair[k].charged_moves.count());
+        1 + if shields[k] > 0 { moves * moves } else { moves }
+    };
+    most(0) + most(1)
+}
+
+/// The id of the charged move in a slot of `plays`.
+fn slot_id<'gm>(p: &Pokemon<'gm>, slot: usize) -> &'gm str {
+    p.charged_moves.get(slot).map_or("", |m| p.mv(m).id())
 }
 
 /// The row of one moveset. `complete` tells if it played all movesets of the other side.
-fn row<'gm>(
-    p: &Pokemon<'gm>,
-    t: &Tally,
-    baits: [usize; 2],
-    selected: bool,
-    complete: bool,
-) -> Row<'gm> {
-    let ratings = || t.played.as_flattened().iter().map(|o| o.rating);
+fn row<'gm>(p: &Pokemon<'gm>, t: &Tally, selected: bool, complete: bool) -> Row<'gm> {
     Row {
         moveset: moveset(p),
         selected,
-        outcome: t.played[baits[0]][baits[1]],
-        lowest: ratings().min().unwrap_or_default(),
-        highest: ratings().max().unwrap_or_default(),
+        outcome: t.outcome,
+        lowest: t.lowest,
+        highest: t.highest,
         beats: complete.then_some(t.beats),
     }
 }

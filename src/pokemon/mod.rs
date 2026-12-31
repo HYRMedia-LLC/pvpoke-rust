@@ -45,7 +45,7 @@ pub use select::{
     replace_move, select_move, select_moveset, select_recommended_moveset,
 };
 pub use shadow::set_shadow_type;
-pub use slots::{ActiveMoves, ChargedSlots};
+pub use slots::{ActiveMoves, ChargedSlots, Play};
 use special::Special;
 pub use stats::{cp_at, set_start_hp_fraction, start_hp_at, stats_at};
 pub(crate) use usage::{AlignedUse, generate_aligned_usage, has_unique_pool_ids};
@@ -332,6 +332,8 @@ pub struct Pokemon<'gm> {
     pub auto_level: bool,
     /// 0 never, 1 bait, 2 always bait.
     pub bait_shields: i32,
+    /// The charged moves that replace the choice of the battle logic. `None` keeps the choice.
+    pub play: Option<Play>,
     pub faint_source: Option<FaintSource>,
     /// -1 until the battle logic sets it.
     pub turns_to_ko: f64,
