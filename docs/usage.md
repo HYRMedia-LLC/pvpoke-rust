@@ -41,7 +41,7 @@ A moveset is a fast move with two charged moves of the pools, or with the only c
 
 Each rating is the rating of slot 0. Above 500, slot 0 wins. The movesets that change the winner come first.
 Read the `winner` of a result, because ratings are rounded down: 499 and 500 do not tell the winner.
-When all combinations are more than the limit, the moves of one side change at a time. Then only the selected movesets have `beats`.
+When all combinations are more than the limit, the moves of one side change at a time. A row has `beats` only when it met every moveset of the other side.
 A Pokémon with too many movesets for that, such as Smeargle, keeps its selected moves. Its `movesets` is then more than its rows.
 
 ## Play a team battle
