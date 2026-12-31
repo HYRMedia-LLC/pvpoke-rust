@@ -160,12 +160,13 @@ struct Plan {
 
 impl Plan {
     fn new(movesets: [usize; 2], limit: usize) -> Plan {
-        let pairs = limit / BAIT_PAIRS;
+        // The selected movesets always play.
+        let pairs = (limit / BAIT_PAIRS).max(1);
         let mut varies = [true; 2];
         loop {
             let [a, b] = [0, 1].map(|k| if varies[k] { movesets[k] } else { 1 });
             // A side that does not vary makes the cross the same battles as one side at a time.
-            let crossed = a.saturating_mul(b) <= pairs || varies == [false; 2];
+            let crossed = a.saturating_mul(b) <= pairs;
             if crossed || a + b - 1 <= pairs {
                 return Plan { varies, crossed };
             }
