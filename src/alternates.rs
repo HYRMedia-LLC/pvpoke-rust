@@ -139,8 +139,9 @@ pub fn run<'gm>(
             if at_selected == [false, false] {
                 continue;
             }
-            let plays = runner.play_plays(pokemon, baits, shields)?;
-            let result = Tally::new(played[baits[0]][baits[1]], &played, &plays);
+            let outcome = played[baits[0]][baits[1]];
+            let plays = runner.play_plays(pokemon, baits, shields, outcome)?;
+            let result = Tally::new(outcome, &played, &plays);
             for (k, at) in [(0, i), (1, j)] {
                 if at_selected[1 - k] {
                     let tally = &mut tallies[k][at];
@@ -335,12 +336,13 @@ impl<F> Runner<F> {
     }
 
     /// Plays one pair of movesets with all plays of each side against the selected play of the other. `shields` are
-    /// the ones that each side attacks.
+    /// the ones that each side attacks, and `selected` is the result with the selected plays.
     fn play_plays<'gm>(
         &mut self,
         pair: [&Pokemon<'gm>; 2],
         baits: [usize; 2],
         shields: [i32; 2],
+        selected: Outcome,
     ) -> Result<[Vec<PlayRow<'gm>>; 2], Error>
     where
         F: Fn(usize, &mut Pokemon<'gm>) -> Result<(), Error>,
@@ -354,7 +356,11 @@ impl<F> Runner<F> {
                 rows.push(PlayRow {
                     moves: play.map(|play| [play.shielded, play.open].map(|slot| slot_id(p, slot))),
                     selected: play == p.play,
-                    outcome: self.play(pair, baits, both)?,
+                    outcome: if play == p.play {
+                        selected
+                    } else {
+                        self.play(pair, baits, both)?
+                    },
                 });
             }
             rows.sort_by_key(|row| (row.moves.is_some(), best_first(k, row.outcome)));
@@ -396,12 +402,16 @@ fn with_play<'gm>(p: &Pokemon<'gm>, play: Option<Play>, shields: i32) -> Pokemon
     p
 }
 
-/// The most battles for the plays of one pair of movesets.
+/// The most battles for the plays of one pair of movesets. The result of the selected play is known.
 fn most_plays(pair: &[Pokemon; 2], shields: [i32; 2]) -> usize {
     let most = |k: usize| {
         let extra = usize::from(pair[k].charged_moves.get(2).is_some());
-        let moves = (2 + extra).max(pair[k].charged_moves.count());
-        1 + if shields[k] > 0 { moves * moves } else { moves }
+        let own = pair[k].charged_moves.count();
+        match own.max(charged_ids(&pair[k]).len().min(2) + extra) {
+            0 | 1 => 0,
+            moves if shields[k] > 0 => moves * moves,
+            moves => moves,
+        }
     };
     most(0) + most(1)
 }

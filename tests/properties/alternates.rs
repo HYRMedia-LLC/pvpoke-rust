@@ -3,7 +3,9 @@
 use std::collections::HashSet;
 
 use pvpoke_rust::alternates::{Alternates, Moveset, Outcome, PlayRow, movesets, run};
-use pvpoke_rust::battle::{Battle, Mulberry32, Policy, ShieldPolicy};
+use pvpoke_rust::battle::{
+    Battle, EventKind, Mulberry32, Policy, ShieldPolicy, Timeline, TimelineEvent,
+};
 use pvpoke_rust::pokemon::*;
 use pvpoke_rust::teamranker;
 
@@ -313,6 +315,31 @@ fn a_play_shows_the_result_of_the_other_charged_move() {
     assert_eq!(a.sides[0].plays[1], play(moonblast, true, 568, 0));
 }
 
+/// The last move before a faint is the one of the play, when it is ready.
+#[test]
+fn a_fainting_pokemon_keeps_its_play() {
+    let mut pair = matchup(["florges", "medicham"]);
+    let charged = ["CHILLING_WATER", "MOONBLAST"];
+    select_moveset(&mut pair[0], None, Some(&charged), &LEAGUE).expect("moves");
+    pair[0].start_energy = 100;
+    set_start_hp_fraction(&mut pair[0], 0.01);
+    let first_move = |shielded| {
+        let mut pk = pair.clone();
+        pk[0].play = Some(Play { shielded, open: 0 });
+        let mut b = Battle::new();
+        for slot in 0..2 {
+            b.set_new_pokemon(&mut pk, slot, slot).expect("slot");
+        }
+        let mut timeline = Timeline::default();
+        b.simulate_observed(&mut pk, &mut timeline).expect("battle");
+        let used = |e: &&TimelineEvent| e.actor == 0 && matches!(e.kind, EventKind::Charged(_, _));
+        let event = timeline.events.iter().find(used).expect("a charged move");
+        event.name.to_string()
+    };
+    assert_eq!(first_move(0), "Chilling Water");
+    assert_eq!(first_move(1), "Moonblast");
+}
+
 #[test]
 fn a_crossed_run_counts_each_pair_of_movesets() {
     check(0xA18, 12, |d| {
@@ -331,8 +358,8 @@ fn a_crossed_run_counts_each_pair_of_movesets() {
             }
         }
         let plays = plays_alone(&case, case.selected.each_ref());
-        let most = 9 * x.len() * y.len() + (x.len() + y.len() - 1) * 10;
-        let least = 9 * x.len() * y.len() + plays.iter().flatten().count();
+        let most = 9 * x.len() * y.len() + (x.len() + y.len() - 1) * 8;
+        let least = 9 * x.len() * y.len() + plays.iter().flatten().count() - 2;
         equal(
             "battles in range",
             (least..=most).contains(&a.battles),
@@ -356,8 +383,8 @@ fn a_run_stays_in_its_limit() {
     let b = Battle::new();
     // Whether the rows of each side that are not selected have `beats`.
     for (species, limit, counted) in [
-        (["azumarill", "medicham"], 818, [true, true]),
-        (["azumarill", "medicham"], 817, [false, false]),
+        (["azumarill", "medicham"], 784, [true, true]),
+        (["azumarill", "medicham"], 783, [false, false]),
         (["smeargle", "medicham"], 10_000, [true, false]),
         (["mew", "mew"], 100_000, [false, false]),
         (["azumarill", "medicham"], 0, [false, false]),
@@ -366,7 +393,7 @@ fn a_run_stays_in_its_limit() {
         let pair = matchup(species);
         let a = run(&b, &pair, limit, battle_rating, |_, _| Ok(())).expect("run");
         let what = format!("{species:?} {limit}: {} battles", a.battles);
-        assert!(a.battles <= limit.max(19), "{what}");
+        assert!(a.battles <= limit.max(17), "{what}");
         for (k, side) in a.sides.iter().enumerate() {
             assert!(side.movesets >= movesets(&pair[k]).count(), "{what}");
             let kept = side.rows.len() == 1 && side.rows[0].selected;
