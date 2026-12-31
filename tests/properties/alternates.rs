@@ -229,6 +229,7 @@ fn a_run_stays_in_its_limit() {
         (["smeargle", "medicham"], 10_000, [true, false]),
         (["mew", "mew"], 100_000, [false, false]),
         (["azumarill", "medicham"], 0, [false, false]),
+        (["medicham", "beldum"], 0, [false, false]),
     ] {
         let pair = matchup(species);
         let a = run(&b, &pair, limit, battle_rating, |_, _| Ok(())).expect("run");
