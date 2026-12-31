@@ -36,7 +36,9 @@ jobs:
       - name: Run the checks at the same time
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        # Without a cache, the first two commands create target at the same time. One of them can then fail.
         run: |
+          mkdir -p target
           scripts/ci/parallel.sh <<'COMMANDS'
           scripts/verify.sh
           CARGO_TARGET_DIR=target/clippy cargo clippy --locked --all-targets -- -D warnings && CARGO_TARGET_DIR=target/clippy RUSTDOCFLAGS='-D warnings' cargo doc --locked --no-deps
