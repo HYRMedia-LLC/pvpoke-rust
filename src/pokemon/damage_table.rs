@@ -1,6 +1,6 @@
 //! The damage table of a battle.
 
-use super::{Arena, MoveId, Pokemon};
+use super::{Arena, MoveId, Pokemon, in_pool};
 
 /// The table slot of a selected move: 0 for the fast move, 1 to 3 for the charged slots.
 #[inline(always)]
@@ -97,11 +97,16 @@ impl DamageTable {
     }
 
     /// Seeds unbuffed `(0, 0)` base damages from `attacker`'s just-reset moves, preserving any already-cached
-    /// buffed cells when `versions` already match.
+    /// buffed cells when `versions` already match. A selected move outside the pools can have an older damage, so the
+    /// table calculates it.
     pub(crate) fn seed_base(&mut self, index: usize, attacker: &Pokemon, defender: &Pokemon) {
         if (attacker.stat_buffs[0] | defender.stat_buffs[1]) != 0
             || attacker.special.is_aegislash_shield()
-            || !attacker.form_moves.is_empty()
+            || !attacker
+                .fast_move
+                .into_iter()
+                .chain(attacker.charged_moves.iter().flatten())
+                .all(|m| in_pool(attacker, m))
         {
             return;
         }

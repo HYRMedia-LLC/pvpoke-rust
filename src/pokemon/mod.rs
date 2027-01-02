@@ -100,6 +100,13 @@ pub enum MoveSlot {
     ExtraCharged,
 }
 
+/// Whether the move is in a pool of p. Only `replace_move` selects a move that is not.
+fn in_pool(p: &Pokemon, m: MoveId) -> bool {
+    p.fast_move_pool.contains(&m)
+        || p.charged_move_pool.contains(&m)
+        || p.extra_charged_move_pool.contains(&m)
+}
+
 impl MoveSlot {
     /// The move pool of p for this slot.
     pub(crate) fn pool<'a>(self, p: &'a Pokemon) -> &'a [MoveId] {

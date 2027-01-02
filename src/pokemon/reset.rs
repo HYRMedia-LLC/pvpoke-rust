@@ -2,7 +2,7 @@
 
 use super::damage::{DamageInputs, initialize_move_with};
 use super::moves::higher_buff_chance;
-use super::{ActiveMoves, Arena, BuffTarget, DamageTable, Error, Move, MoveId, Pokemon};
+use super::{ActiveMoves, Arena, BuffTarget, DamageTable, Error, Move, MoveId, Pokemon, in_pool};
 
 impl Pokemon<'_> {
     /// `Reset`: the battle state from the start values before a battle (or a switch): HP, energy, cooldown,
@@ -14,9 +14,8 @@ impl Pokemon<'_> {
         reset_state(self, is_switch, true, arena)
     }
 
-    /// `ResetForBattle`: `reset(false)` for the start of a battle, which re-initializes only the moves that a
-    /// battle reads (the selected moves, the extra pool and the form moves), not the pool moves that are not
-    /// selected.
+    /// `ResetForBattle`: `reset(false)` for the start of a battle, which re-initializes only the pool moves that a
+    /// battle reads (the selected moves and the extra pool), not the pool moves that are not selected.
     pub fn reset_for_battle(&mut self, arena: &Arena) -> Result<(), Error> {
         reset_state(self, false, false, arena)
     }
@@ -125,8 +124,8 @@ fn reset_move_values(p: &mut Pokemon, pools: bool, arena: &Arena) {
     p.best_charged_move = Some(best_move(p, &a));
 }
 
-/// The values of the moves against the opponent of the arena. A form move keeps the values of the form change that
-/// selected it (`replace_move`): in PvPoke it is not in a pool, and `resetMoves` reads only the pools.
+/// The values of the pool moves against the opponent of the arena. A selected move that is not in a pool keeps the
+/// values of the `replace_move` that selected it (a form change), as in PvPoke: `resetMoves` reads only the pools.
 fn initialize_moves(p: &mut Pokemon, pools: bool, arena: &Arena) {
     let inputs = DamageInputs::new(p, arena);
     let inputs = inputs.as_ref();
@@ -140,7 +139,7 @@ fn initialize_moves(p: &mut Pokemon, pools: bool, arena: &Arena) {
     } else {
         let (fast, charged) = (p.fast_move, p.charged_moves);
         for m in fast.into_iter().chain(charged.iter().flatten()) {
-            if !p.form_moves.contains(&m) {
+            if in_pool(p, m) {
                 initialize_move_with(p, m, inputs);
             }
         }

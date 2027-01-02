@@ -293,8 +293,14 @@ fn potential_damage_against_a_bench_pokemon() {
 fn the_bench_starts_with_two_shields() {
     let (mut b, mut pk, idx) = sides([&TEAM_A, &TEAM_B]);
     let mut obs = NoAiObserver;
-    AiBattleRun::start(&mut b, &mut pk, archetypes(), &spec(idx, 9), &mut obs).expect("start");
+    let bench = idx[1][1];
+    let run = AiBattleRun::start(&mut b, &mut pk, archetypes(), &spec(idx, 9), &mut obs);
     assert!(pk.iter().all(|p| (p.shields, p.starting_shields) == (2, 2)));
+    let lead = b.battle.slot(0);
+    let scenario = run.expect("start").ais()[0]
+        .run_scenario(&mut b.battle, &mut pk, ScenarioKind::NoBait, lead, bench)
+        .expect("scenario");
+    assert_eq!(scenario.matchups.len(), 9);
 }
 
 /// A large energy with a move that deals more damage than its energy: the result is above the i32 range.

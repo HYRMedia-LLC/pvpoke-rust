@@ -304,7 +304,34 @@ fn a_reset_keeps_the_damage_of_a_form_move() {
     p.reset_for_battle(&against).unwrap();
     assert_eq!(damages(&p), [raised[0], base[1]]);
 
+    // The battle calculates its damage: it does not read the old one.
+    let medicham = built("medicham");
+    let wheel = p.charged_moves.get(0).unwrap();
+    let mut table = DamageTable::default();
+    table.seed_base(0, &p, &medicham);
+    assert_eq!(table.damage(0, &p, &medicham, wheel, &great()), base[0]);
+
     p.change_form("morpeko_full_belly", &against).unwrap();
     p.change_form("morpeko_hangry", &against).unwrap();
     assert_eq!(damages(&p), base);
+}
+
+/// A reset also keeps the damage of a `replace_move` that is not a form change, until the next `replace_move`.
+#[test]
+fn a_reset_keeps_the_damage_of_a_replaced_move() {
+    let [medicham, skarmory] =
+        ["medicham", "skarmory"].map(|id| great().against(built(id).defender()));
+    let mut p = built("rhyhorn");
+    let old = p.fast_move.unwrap();
+    let old = p.mv(old).id().to_string();
+    let damage = |p: &Pokemon| p.mv(p.fast_move.unwrap()).damage;
+    replace_move(&mut p, MoveSlot::Fast, &old, "AIR_SLASH", &medicham).unwrap();
+    let first = damage(&p);
+    p.reset(false, &skarmory).unwrap();
+    assert_eq!(damage(&p), first);
+    p.reset_for_battle(&skarmory).unwrap();
+    assert_eq!(damage(&p), first);
+
+    replace_move(&mut p, MoveSlot::Fast, "AIR_SLASH", "AIR_SLASH", &skarmory).unwrap();
+    assert!(damage(&p) < first);
 }
