@@ -3,7 +3,8 @@
 
 use super::{Ai, Archetype, Error};
 use crate::battle::{
-    self, ActionKind, Battle, BattleResult, Mulberry32, Player, PlayerAi, RealTimeBattle,
+    self, ActionKind, Battle, BattleResult, Mulberry32, PLAYER_SHIELDS, Player, PlayerAi,
+    RealTimeBattle,
 };
 use crate::pokemon::Pokemon;
 
@@ -15,6 +16,7 @@ pub const DEFAULT_MAX_TIME: i32 = 1_800_000;
 pub struct AiBattle {
     /// The list indexes of the Pokemon of each side in team order; the first one leads. The Pokemon of side i
     /// have index i and are new: built on the arena of the battle and not used in an earlier battle.
+    /// The start gives each one 2 shields.
     pub teams: [Vec<usize>; 2],
     /// The AI levels of the two sides (an index into the archetypes; 3 is Champion).
     pub levels: [usize; 2],
@@ -265,6 +267,8 @@ impl<'a, 'o, O: AiObserver> AiBattleRun<'a, 'o, O> {
         b.set_up(players, pk.len(), Mulberry32::new(spec.seed))?;
         for (side, team) in spec.teams.iter().enumerate() {
             for &i in team {
+                // A Pokemon on the bench has 2 shields in the scenarios (`setRoster` of Player.js).
+                pk[i].set_shields(PLAYER_SHIELDS);
                 let arena = b.battle.arena(pk, i);
                 pk[i].full_reset(&arena).map_err(battle::Error::from)?;
             }

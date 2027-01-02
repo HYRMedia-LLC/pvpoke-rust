@@ -2,7 +2,8 @@
 //!
 //! A battle can change the form, the name and the moves of a Pokemon, and the ranking reads them: the species name
 //! when a row starts, and the moves after the last matchup. `plan.rs` finds the battles that give these values, so
-//! worker threads (`workers.rs`) play the battles in any order and give the result of a run on one thread.
+//! worker threads (`workers.rs`) play the battles in any order and give the result of a run on one thread. One list is
+//! different: when a Pokemon starts its battles with a move outside its pools, the battles run in the order of PvPoke.
 
 mod commit;
 mod lists;

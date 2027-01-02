@@ -100,6 +100,31 @@ pub enum MoveSlot {
     ExtraCharged,
 }
 
+/// Whether the move is in a pool of p. `replace_move`, and `select_move` without a custom addition, can select a move
+/// that is not.
+fn in_pool(p: &Pokemon, m: MoveId) -> bool {
+    p.fast_move_pool.contains(&m)
+        || p.charged_move_pool.contains(&m)
+        || p.extra_charged_move_pool.contains(&m)
+}
+
+/// Whether p starts its battles with a selected move that is not in a pool. This move keeps its damage from one battle to
+/// the next one.
+pub(crate) fn starts_outside_pools(p: &Pokemon, arena: &Arena) -> bool {
+    let outside = |p: &Pokemon| {
+        let mut selected = p
+            .fast_move
+            .into_iter()
+            .chain(p.charged_moves.iter().flatten());
+        selected.any(|m| !in_pool(p, m))
+    };
+    if p.form_change.is_none() {
+        return outside(p);
+    }
+    let mut start = p.clone();
+    start.reset_for_battle(arena).is_ok() && outside(&start)
+}
+
 impl MoveSlot {
     /// The move pool of p for this slot.
     pub(crate) fn pool<'a>(self, p: &'a Pokemon) -> &'a [MoveId] {

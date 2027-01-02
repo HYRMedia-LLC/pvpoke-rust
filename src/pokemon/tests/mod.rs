@@ -279,3 +279,59 @@ fn mega_level_4_level_cap_by_initialize_argument() {
     p.initialize(true, &master).expect("initialize");
     assert_eq!((p.level, p.level_cap), (52.0, 52.0));
 }
+
+/// Aura Wheel of the other form is not in a pool: a reset in that form keeps the damage of the form change, also when
+/// the stat stages are different, and the next change to the form calculates it again.
+#[test]
+fn a_reset_keeps_the_damage_of_a_form_move() {
+    let against = great().against(built("medicham").defender());
+    let mut p = built("morpeko_full_belly");
+    let charged = ["AURA_WHEEL_ELECTRIC", "PSYCHIC_FANGS"];
+    select_moveset(&mut p, None, Some(&charged), &against).unwrap();
+    let damages = |p: &Pokemon| [0, 1].map(|i| p.mv(p.charged_moves.get(i).unwrap()).damage);
+
+    p.change_form("morpeko_hangry", &against).unwrap();
+    let base = damages(&p);
+    p.change_form("morpeko_full_belly", &against).unwrap();
+    p.stat_buffs = [4, 0];
+    p.change_form("morpeko_hangry", &against).unwrap();
+    let raised = damages(&p);
+    assert!(raised[0] > base[0] && raised[1] > base[1]);
+
+    p.start_form_id = Some("morpeko_hangry");
+    p.reset(false, &against).unwrap();
+    assert_eq!((p.stat_buffs, damages(&p)), ([0, 0], [raised[0], base[1]]));
+    p.reset_for_battle(&against).unwrap();
+    assert_eq!(damages(&p), [raised[0], base[1]]);
+
+    // The battle calculates its damage: it does not read the old one.
+    let medicham = built("medicham");
+    let wheel = p.charged_moves.get(0).unwrap();
+    let mut table = DamageTable::default();
+    table.seed_base(0, &p, &medicham);
+    assert_eq!(table.damage(0, &p, &medicham, wheel, &great()), base[0]);
+
+    p.change_form("morpeko_full_belly", &against).unwrap();
+    p.change_form("morpeko_hangry", &against).unwrap();
+    assert_eq!(damages(&p), base);
+}
+
+/// A reset also keeps the damage of a `replace_move` that is not a form change, until the next `replace_move`.
+#[test]
+fn a_reset_keeps_the_damage_of_a_replaced_move() {
+    let [medicham, skarmory] =
+        ["medicham", "skarmory"].map(|id| great().against(built(id).defender()));
+    let mut p = built("rhyhorn");
+    let old = p.fast_move.unwrap();
+    let old = p.mv(old).id().to_string();
+    let damage = |p: &Pokemon| p.mv(p.fast_move.unwrap()).damage;
+    replace_move(&mut p, MoveSlot::Fast, &old, "AIR_SLASH", &medicham).unwrap();
+    let first = damage(&p);
+    p.reset(false, &skarmory).unwrap();
+    assert_eq!(damage(&p), first);
+    p.reset_for_battle(&skarmory).unwrap();
+    assert_eq!(damage(&p), first);
+
+    replace_move(&mut p, MoveSlot::Fast, "AIR_SLASH", "AIR_SLASH", &skarmory).unwrap();
+    assert!(damage(&p) < first);
+}

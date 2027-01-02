@@ -3,7 +3,7 @@
 use crate::pokemon::Pokemon;
 
 /// The shields of a player at the start.
-const PLAYER_SHIELDS: i32 = 2;
+pub(crate) const PLAYER_SHIELDS: i32 = 2;
 /// The switch cooldown (ms).
 const PLAYER_SWITCH_TIME: i32 = 45000;
 

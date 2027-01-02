@@ -113,3 +113,52 @@ fn cmp_f64_is_a_total_order() {
         (Less, Greater)
     );
 }
+
+/// The numbers are from PvPoke: each battle starts with the damage that Aura Wheel has from the last form change, also
+/// against the next team member.
+#[test]
+fn a_form_move_keeps_its_damage_between_matchups() {
+    let gm = data_gm();
+    let arena = Arena::new(10000, 50.0);
+    let mut pk = Vec::from(
+        [
+            ["inkay_shadow", "TACKLE", "FRUSTRATION", "none"],
+            ["phanpy", "ROCK_SMASH", "BODY_SLAM", "none"],
+            ["calyrex_ice_rider", "CONFUSION", "AVALANCHE", "PSYCHIC"],
+            [
+                "morpeko_hangry",
+                "THUNDER_SHOCK",
+                "AURA_WHEEL_DARK",
+                "SEED_BOMB",
+            ],
+        ]
+        .map(|[id, fast, first, second]| {
+            let mut p = Pokemon::new(gm, id, 0, &arena).unwrap();
+            p.initialize_at_cp(&arena).unwrap();
+            pokemon::select_moveset(&mut p, Some(fast), Some(&[first, second]), &arena).unwrap();
+            p
+        }),
+    );
+    let mut r = Ranker::new(gm, None);
+    r.targets = vec![2, 3];
+    r.shield_mode = ShieldMode::Average;
+    let league = League {
+        cp: 10000,
+        level_cap: None,
+        cup: gm.cup_by_name("all").unwrap(),
+    };
+    let result = r
+        .rank(&mut pk, &[0, 1], &league, &[], Context::Matrix)
+        .unwrap();
+    let rows = result.rankings.iter().map(|c| {
+        let m = [0, 1].map(|i| (c.matchups[i].rating, c.matchups[i].time));
+        (c.rating, m)
+    });
+    assert_eq!(
+        rows.collect::<Vec<_>>(),
+        [
+            (903, [(862, 44500), (945, 21000)]),
+            (769, [(867, 30500), (671, 56000)])
+        ]
+    );
+}

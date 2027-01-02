@@ -48,7 +48,7 @@ impl<'gm> Pokemon<'gm> {
         self.types = form.types;
         self.type_eff = effectiveness_table(self.types);
 
-        // A form with no form change keeps the one already set (Hangry keeps the one of Full Belly).
+        // A form with no form change keeps the one already set.
         if let Some(fc) = &form.form_change {
             self.form_change = Some(fc);
         }
