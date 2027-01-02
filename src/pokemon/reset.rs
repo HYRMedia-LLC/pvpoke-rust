@@ -14,8 +14,9 @@ impl Pokemon<'_> {
         reset_state(self, is_switch, true, arena)
     }
 
-    /// `ResetForBattle`: `reset(false)` for the start of a battle. A battle does not read the pool moves that are not
-    /// selected, so only a Pokemon with a form change re-initializes them (`change_form`).
+    /// `ResetForBattle`: `reset(false)` for the start of a battle. It re-initializes the extra pool and the selected
+    /// moves that are in a pool. A battle does not read the other pool moves, so only a form change (`change_form`)
+    /// re-initializes them.
     pub fn reset_for_battle(&mut self, arena: &Arena) -> Result<(), Error> {
         reset_state(self, false, false, arena)
     }
