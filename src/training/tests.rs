@@ -139,8 +139,8 @@ fn ai_battle_to_the_end() {
     assert!(r.turns > 1 && r.draws > 0 && r.time > r.duration);
 }
 
-/// At the start of an AI battle, the lead of side 1 is its own opponent in the arena of the scenario battle. The
-/// battle still gives the damage against the other lead.
+/// At the start of an AI battle, each lead is its own opponent in the arena of the last scenario battle. The battle
+/// still gives the damage against the other lead.
 #[test]
 fn leads_use_the_damage_against_each_other() {
     let (mut b, mut pk, idx) = sides([&["rhyhorn"], &["slowbro"]]);

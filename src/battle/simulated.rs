@@ -151,7 +151,7 @@ pub(super) fn start<O: Observer>(
 
 /// Resets both Pokemon, records their starting values, and gives the table the damage of their moves. A reset
 /// computes that damage against the opponent of its arena: it is valid when that is the Pokemon in the other slot and
-/// it does not change after it. At the start of a real-time battle, the lead of side 1 is its own arena opponent.
+/// it does not change after it. At the start of a Training AI battle, each lead is its own arena opponent.
 /// Without a cached reset the table starts empty: the caller can change a stat between two battles.
 fn reset_pair(b: &mut Battle, pk: &mut [Pokemon], cached: [bool; 2]) -> Result<(), Error> {
     if cached == [false; 2] {
