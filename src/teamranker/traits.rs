@@ -129,7 +129,7 @@ fn add_bulk(t: &mut Traits, p: &Pokemon, cp: i32) -> i32 {
         [27000.0, 30000.0, 35000.0, 39000.0],
     );
     if bulk <= scale[0] {
-        let glass = libm::pow(p.stats.atk * p.shadow_atk_mult, 2.0) > bulk;
+        let glass = f64::powf(p.stats.atk * p.shadow_atk_mult, 2.0) > bulk;
         t.cons.push(if glass { "Glass Cannon" } else { "Glassy" });
         -2
     } else if bulk <= scale[1] {
@@ -423,7 +423,7 @@ impl<'r> Similarity<'r> {
         }
         self.traits.insert(p, pt);
         if q.overall != 0.0 && factor_ranking {
-            score *= libm::pow(q.overall, SIM_OVERALL_EXP);
+            score *= f64::powf(q.overall, SIM_OVERALL_EXP);
         }
         Ok(score)
     }

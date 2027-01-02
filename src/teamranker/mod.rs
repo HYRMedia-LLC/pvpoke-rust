@@ -104,7 +104,7 @@ const START_ENERGY_CAP: i64 = 100;
 /// weighted geometric mean round((r0 * r1^3)^(1/4)).
 pub fn average_shield_rating(r0: i32, r1: i32) -> i32 {
     let (r0, r1) = (f64::from(r0), f64::from(r1));
-    libm::pow(r0 * libm::pow(r1, 3.0), 0.25).round() as i32
+    f64::powf(r0 * f64::powf(r1, 3.0), 0.25).round() as i32
 }
 
 /// `MatchupScores`: the score curve of one matchup, (score, alternative score). Above 500 the score is
@@ -114,8 +114,8 @@ pub fn matchup_scores(rating: f64) -> (f64, f64) {
     if rating > SCORE_MID {
         let d = rating - SCORE_MID;
         (
-            SCORE_MID + libm::pow(d, SCORE_EXP),
-            SCORE_MID + libm::pow(d, ALT_SCORE_EXP),
+            SCORE_MID + f64::powf(d, SCORE_EXP),
+            SCORE_MID + f64::powf(d, ALT_SCORE_EXP),
         )
     } else {
         (rating / 2.0, rating / 2.0)

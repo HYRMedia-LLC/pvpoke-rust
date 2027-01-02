@@ -247,7 +247,7 @@ pub(super) fn overall_score(scores: [f64; 5], consistency: f64) -> f64 {
         scores[4],
     ];
     sorted.sort_by(|a, b| cmp_f64(*b, *a));
-    let pow = libm::pow;
+    let pow = f64::powf;
     let mut score = pow(
         pow(sorted[0], 12.0)
             * pow(sorted[1], 6.0)

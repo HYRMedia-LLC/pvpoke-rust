@@ -152,7 +152,7 @@ fn scoring_passes_by_cup() {
         score_passes(&board, &mut rows, n, false, 1).unwrap();
         let mut want = 800.0;
         for _ in 0..n {
-            want = 700.0 + libm::pow(want - 700.0, 0.5);
+            want = 700.0 + f64::powf(want - 700.0, 0.5);
         }
         assert_eq!(rows[0].matches[0].adj_rating, want, "{n} passes");
     }
@@ -291,4 +291,34 @@ fn a_form_move_keeps_its_damage_in_the_reference_order() {
             "{workers} workers"
         );
     }
+}
+
+/// A score that is right only when the powers have the precision of `Math.pow`: PvPoke gives Reuniclus 46.7, and a power
+/// with an error in its last digit gives 46.6.
+#[test]
+fn the_powers_of_a_score_are_as_exact_as_the_reference() {
+    use super::{Config, RunOptions, run};
+    use crate::gamemaster::{GameMaster, Rules, rankings};
+
+    let raw = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/data/gamemaster.json")).unwrap();
+    let gm = GameMaster::parse(&raw, Rules::PvPoke).unwrap();
+    let mut cfg = Config::new(10000, gm.cup_by_name("all").unwrap().clone());
+    cfg.species = Some(vec!["reuniclus".into(), "tapu_bulu".into()]);
+    let moves = br#"[
+        {"speciesId":"reuniclus","moves":{"fastMoves":[{"moveId":"HIDDEN_POWER_WATER"}],
+            "chargedMoves":[{"moveId":"THUNDER"},{"moveId":"PSYSHOCK"}]}},
+        {"speciesId":"tapu_bulu","moves":{"fastMoves":[{"moveId":"BULLET_SEED"}],"chargedMoves":[{"moveId":"DAZZLING_GLEAM"}]}}
+    ]"#;
+    cfg.ranking_data = Some(rankings(moves).unwrap());
+    let result = run(&gm, &cfg, RunOptions::default()).unwrap();
+    let switches = result
+        .scenarios
+        .iter()
+        .find(|s| s.slug == "switches")
+        .unwrap();
+    let scores = ["tapu_bulu", "reuniclus"].map(|id| {
+        let entry = switches.entries.iter().find(|e| e.species_id == id);
+        entry.unwrap().score
+    });
+    assert_eq!(scores, [Some(100.0), Some(46.7)]);
 }

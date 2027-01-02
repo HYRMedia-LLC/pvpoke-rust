@@ -150,7 +150,7 @@ pub fn over_budget(points: f64, budget: f64) -> bool {
 
 /// A sum of costs without its binary rounding error, for an answer (never -0).
 pub fn decimal_points(points: f64) -> f64 {
-    libm::round(points * 1e6) / 1e6 + 0.0
+    (points * 1e6).round() / 1e6 + 0.0
 }
 
 /// The limit of Mega and Primal Pokemon.
