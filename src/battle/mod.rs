@@ -283,8 +283,7 @@ impl Battle {
     /// battle of the AI reads the arena of that battle (`Venue`).
     pub fn arena(&self, pk: &[Pokemon], i: usize) -> Arena {
         let league = league_of(self, i);
-        let slots = self.venues.scenario_slots(i).unwrap_or(self.slots);
-        match slots[if pk[i].index == 0 { 1 } else { 0 }] {
+        match arena_opponent(self, pk, i) {
             None => league,
             Some(o) if o == i => league.against_itself(),
             Some(o) => league.against(pk[o].defender()),
@@ -407,6 +406,13 @@ fn league_of(b: &Battle, i: usize) -> Arena {
         Venue::Scenario(_) => Arena::new(NEW_CP, NEW_LEVEL_CAP),
         Venue::Live => Arena::new(b.cp, b.level_cap),
     }
+}
+
+/// The list index of the opponent in the arena of list Pokemon i. It can be another Pokemon than the one in the other
+/// slot of b, because a scenario battle of the AI has its own slots.
+fn arena_opponent(b: &Battle, pk: &[Pokemon], i: usize) -> Option<usize> {
+    let slots = b.venues.scenario_slots(i).unwrap_or(b.slots);
+    slots[if pk[i].index == 0 { 1 } else { 0 }]
 }
 
 fn initialize_slots(b: &mut Battle, pk: &mut [Pokemon]) -> Result<(), Error> {

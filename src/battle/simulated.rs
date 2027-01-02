@@ -3,7 +3,7 @@
 use super::step::step;
 use super::{
     Battle, Error, NoObserver, Observer, Player, StartingValues, TIME_CAP, Venues, Winner,
-    alternative_form,
+    alternative_form, arena_opponent,
 };
 use crate::gamemaster::Trigger;
 use crate::pokemon::{Pokemon, check_moves, reset_for_battle_cached};
@@ -150,7 +150,8 @@ pub(super) fn start<O: Observer>(
 }
 
 /// Resets both Pokemon, records their starting values, and gives the table the damage of their moves. A reset
-/// computes that damage against the opponent of the moment: it is valid when the opponent does not change after it.
+/// computes that damage against the opponent of its arena: it is valid when that is the Pokemon in the other slot and
+/// it does not change after it. At the start of a Training AI battle, each lead is its own arena opponent.
 /// Without a cached reset the table starts empty: the caller can change a stat between two battles.
 fn reset_pair(b: &mut Battle, pk: &mut [Pokemon], cached: [bool; 2]) -> Result<(), Error> {
     if cached == [false; 2] {
@@ -162,7 +163,8 @@ fn reset_pair(b: &mut Battle, pk: &mut [Pokemon], cached: [bool; 2]) -> Result<(
         let (i, opponent) = (b.cell[k], b.cell[1 - k]);
         let version = pk[opponent].dmg_ver;
         if !(cached[k] && reset_for_battle_cached(&mut pk[i], &b.table, k, version)) {
-            valid_for[k] = (pk[opponent].stat_buffs[1] == 0).then_some(version);
+            let same_opponent = arena_opponent(b, pk, i) == Some(opponent);
+            valid_for[k] = (same_opponent && pk[opponent].stat_buffs[1] == 0).then_some(version);
             form_changed |= reset_for_start(b, pk, i)?;
         }
         b.starting_values[k] = StartingValues {

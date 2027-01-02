@@ -139,6 +139,35 @@ fn ai_battle_to_the_end() {
     assert!(r.turns > 1 && r.draws > 0 && r.time > r.duration);
 }
 
+/// At the start of an AI battle, each lead is its own opponent in the arena of the last scenario battle. The battle
+/// still gives the damage against the other lead.
+#[test]
+fn leads_use_the_damage_against_each_other() {
+    let (mut b, mut pk, idx) = sides([&["rhyhorn"], &["slowbro"]]);
+    let leads = [idx[0][0], idx[1][0]];
+    AiBattleRun::start(
+        &mut b,
+        &mut pk,
+        archetypes(),
+        &spec(idx, 9),
+        &mut NoAiObserver,
+    )
+    .expect("start");
+    let arena = Arena::new(b.battle.cp, b.battle.level_cap);
+    for [p, o] in [leads, [leads[1], leads[0]]] {
+        let charged = pk[p].charged_moves;
+        for m in pk[p].fast_move.into_iter().chain(charged.iter().flatten()) {
+            let expected = pk[p].damage_to(m, &pk[o].defender(), &arena);
+            assert_eq!(
+                b.battle.damage(&pk, p, o, m),
+                expected,
+                "{}",
+                pk[p].mv(m).id()
+            );
+        }
+    }
+}
+
 #[test]
 fn ai_battle_bad_input() {
     let (mut b, mut pk, idx) = sides([&TEAM_A, &TEAM_B]);
