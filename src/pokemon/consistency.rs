@@ -127,7 +127,7 @@ pub fn calculate_consistency(p: &Pokemon) -> f64 {
         }
 
         // The geometric mean over the scenarios.
-        score = libm::pow(score, 1.0 / scenarios.len() as f64);
+        score = f64::powf(score, 1.0 / scenarios.len() as f64);
     }
 
     // Penalize specific moves.

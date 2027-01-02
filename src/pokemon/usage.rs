@@ -131,7 +131,7 @@ fn share(t: Option<Total>, u: RawUsage) -> Option<f64> {
 pub(super) fn template_powers(t: &MoveTemplate) -> (f64, f64) {
     let turns = f64::from(t.cooldown) / TURN_MS;
     let ept = f64::from(t.energy_gain) / turns;
-    (libm::pow(f64::from(t.energy), 4.0), libm::pow(ept, 4.0))
+    (f64::powf(f64::from(t.energy), 4.0), f64::powf(ept, 4.0))
 }
 
 /// What one usage entry adds to the total of a pool move: nothing (no entry with that id), no value (an entry
@@ -148,11 +148,11 @@ pub(crate) enum AlignedUse {
 fn fast_usage_power(m: &Move, exponent: f64) -> f64 {
     let turns = f64::from(m.cooldown()) / TURN_MS;
     let dpt = f64::from(m.damage) / turns;
-    let root = libm::pow(dpt * m.gain_pow4, ROOT);
+    let root = f64::powf(dpt * m.gain_pow4, ROOT);
     if exponent == 1.0 {
         root
     } else {
-        libm::pow(root, exponent)
+        f64::powf(root, exponent)
     }
 }
 
@@ -369,7 +369,7 @@ fn compute_raw_usage(
         let usage = if !cycles || m.energy_gain() == 0 {
             RawUsage::None
         } else if exponent.is_finite() && m.damage > 0 && m.cooldown() > 0 {
-            // Single fast move with positive finite usage always has share 100%; skip libm::pow.
+            // Single fast move with positive finite usage always has share 100%; skip the power.
             RawUsage::Value(1.0)
         } else {
             let uses = max_of(calculate_cycle_dpt(p, id, top) - baseline, MIN_FAST_USES);

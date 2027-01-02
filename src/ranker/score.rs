@@ -150,7 +150,7 @@ pub(super) fn score_row(
         let mut has_weight = true;
         if whole_list {
             let r = ratio.unwrap_or(0.0);
-            weight = libm::pow(max_nan(r - cutoff, 0.0), RANK_WEIGHT_EXPONENT);
+            weight = f64::powf(max_nan(r - cutoff, 0.0), RANK_WEIGHT_EXPONENT);
             has_weight = ratio.is_some();
         }
         // Don't score Pokemon in the mirror match.
@@ -163,10 +163,10 @@ pub(super) fn score_row(
         // The soft cap (wins over 700), then the curve for losses under 300, on the updated value.
         if m.adj_rating > SOFT_CAP_RATING {
             m.adj_rating =
-                SOFT_CAP_RATING + libm::pow(m.adj_rating - SOFT_CAP_RATING, SOFT_CAP_EXPONENT);
+                SOFT_CAP_RATING + f64::powf(m.adj_rating - SOFT_CAP_RATING, SOFT_CAP_EXPONENT);
         }
         if m.adj_rating < CURVE_RATING {
-            m.adj_rating = libm::pow(
+            m.adj_rating = f64::powf(
                 CURVE_BASE,
                 (CURVE_ADJUSTMENT + m.adj_rating) / (CURVE_BASE + CURVE_ADJUSTMENT),
             );
@@ -174,7 +174,7 @@ pub(super) fn score_row(
         // For switches, punish hard losses more.
         if switches && m.adj_rating < SWITCHES_RATING {
             weight *=
-                1.0 + libm::pow(SWITCHES_RATING - m.adj_rating, SWITCHES_SQUARE) / SWITCHES_DIVISOR;
+                1.0 + f64::powf(SWITCHES_RATING - m.adj_rating, SWITCHES_SQUARE) / SWITCHES_DIVISOR;
         }
 
         if !has_weight {
@@ -186,7 +186,7 @@ pub(super) fn score_row(
         let s = m.adj_rating * weight;
         m.score = Some(s);
         // A large weight can overflow to +Inf, as a sort key.
-        m.op_score = Some(m.adj_op_rating * libm::pow(OP_SCORE_BASE, weight));
+        m.op_score = Some(m.adj_op_rating * f64::powf(OP_SCORE_BASE, weight));
 
         // The cutoff zeroes the weight after the score and the opponent score are taken.
         if ratio.is_some_and(|r| r < cutoff) {
@@ -299,9 +299,9 @@ fn chargers_factor(rd: &Readout) -> f64 {
         .expect("a Pokemon with a charged move has an active charged move");
     let maximum_energy_remaining = f64::from(CHARGERS_ENERGY - min_energy);
     let sixth = 1.0 / 6.0;
-    libm::pow(
+    f64::powf(
         (maximum_energy_remaining / f64::from(CHARGERS_ENERGY)).sqrt()
-            * libm::pow(fast_move_dpt / CHARGERS_DPT, sixth),
+            * f64::powf(fast_move_dpt / CHARGERS_DPT, sixth),
         sixth,
     )
 }

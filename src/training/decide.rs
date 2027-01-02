@@ -69,7 +69,7 @@ pub fn switch_weight(average: f64, locked: bool) -> f64 {
     } else {
         ((SWITCH_SOFT_COUNTER_AVG - average) / 100.0, 1.0)
     };
-    let power = libm::pow(base, SWITCH_WEIGHT_POWER);
+    let power = f64::powf(base, SWITCH_WEIGHT_POWER);
     let weight = if average < SWITCH_WIN_RATING {
         round_half_up(power / scale)
     } else {

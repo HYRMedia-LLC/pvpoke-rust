@@ -240,7 +240,7 @@ impl<'a> Ai<'a> {
         let per_turn = |v: i32| f64::from(v) / (f64::from(fast.cooldown()) / 500.0);
         // The opponent's fast attack deals this % damage per turn.
         let percent_per_turn = (per_turn(fast.damage) / f64::from(p.stats.hp)) * 100.0;
-        let mut factor = libm::pow(
+        let mut factor = f64::powf(
             round_half_up((SWITCH_FARM_DPT_LIMIT - percent_per_turn).max(0.0)),
             2.0,
         );
