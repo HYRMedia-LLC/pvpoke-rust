@@ -125,7 +125,8 @@ fn reset_move_values(p: &mut Pokemon, pools: bool, arena: &Arena) {
     p.best_charged_move = Some(best_move(p, &a));
 }
 
-/// The values of the moves against the opponent of the arena.
+/// The values of the moves against the opponent of the arena. A form move keeps the values of the form change that
+/// selected it (`replace_move`): in PvPoke it is not in a pool, and `resetMoves` reads only the pools.
 fn initialize_moves(p: &mut Pokemon, pools: bool, arena: &Arena) {
     let inputs = DamageInputs::new(p, arena);
     let inputs = inputs.as_ref();
@@ -137,19 +138,15 @@ fn initialize_moves(p: &mut Pokemon, pools: bool, arena: &Arena) {
             initialize_move_with(p, p.charged_move_pool[i], inputs);
         }
     } else {
-        if let Some(m) = p.fast_move {
-            initialize_move_with(p, m, inputs);
-        }
-        let slots = p.charged_moves;
-        for m in slots.iter().flatten() {
-            initialize_move_with(p, m, inputs);
+        let (fast, charged) = (p.fast_move, p.charged_moves);
+        for m in fast.into_iter().chain(charged.iter().flatten()) {
+            if !p.form_moves.contains(&m) {
+                initialize_move_with(p, m, inputs);
+            }
         }
     }
     for i in 0..p.extra_charged_move_pool.len() {
         initialize_move_with(p, p.extra_charged_move_pool[i], inputs);
-    }
-    for i in 0..p.form_moves.len() {
-        initialize_move_with(p, p.form_moves[i], inputs);
     }
 }
 

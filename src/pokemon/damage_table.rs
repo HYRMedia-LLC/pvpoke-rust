@@ -101,6 +101,7 @@ impl DamageTable {
     pub(crate) fn seed_base(&mut self, index: usize, attacker: &Pokemon, defender: &Pokemon) {
         if (attacker.stat_buffs[0] | defender.stat_buffs[1]) != 0
             || attacker.special.is_aegislash_shield()
+            || !attacker.form_moves.is_empty()
         {
             return;
         }

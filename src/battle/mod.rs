@@ -43,6 +43,7 @@ use std::fmt;
 
 pub use action::{Action, ActionKind, ChargedMove, Gulp};
 pub(crate) use logic::decide_action;
+pub(crate) use player::PLAYER_SHIELDS;
 pub use player::Player;
 pub use players::{Venue, Venues};
 pub use policy::{DecisionMethod, Override, Policy, ShieldPolicy};
@@ -401,7 +402,7 @@ impl Battle {
 /// The arena of list Pokemon i without the opponent: the league of the battle, or CP 1500 and level cap 50 for a
 /// Pokemon attached to a scenario battle of the AI.
 #[inline(always)]
-fn league_of(b: &Battle, i: usize) -> Arena {
+pub(crate) fn league_of(b: &Battle, i: usize) -> Arena {
     match b.venues.get(i) {
         Venue::Scenario(_) => Arena::new(NEW_CP, NEW_LEVEL_CAP),
         Venue::Live => Arena::new(b.cp, b.level_cap),

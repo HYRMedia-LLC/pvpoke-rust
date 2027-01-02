@@ -258,17 +258,43 @@ fn potential_damage() {
         .collect();
     let best = |f: &dyn Fn(i32, i32) -> i32| each.iter().map(|&(c, dmg)| f(c, dmg)).max().unwrap();
     for energy in [0, 35, 70, 100] {
-        let stacked = calculate_potential_damage(&mut b.battle, &pk, a, d, energy, true).unwrap();
+        let stacked = calculate_potential_damage(&b.battle, &pk, a, d, energy, true).unwrap();
         assert_eq!(
             stacked,
             i64::from(best(&|c, dmg| energy.div_euclid(c) * dmg))
         );
-        let once = calculate_potential_damage(&mut b.battle, &pk, a, d, energy, false).unwrap();
+        let once = calculate_potential_damage(&b.battle, &pk, a, d, energy, false).unwrap();
         assert_eq!(
             once,
             i64::from(best(&|c, dmg| if c <= energy { dmg } else { 0 }))
         );
     }
+}
+
+/// The damage against a second Pokemon of the other side, which the slots do not hold: the species can have the same
+/// damage version as the first one.
+#[test]
+fn potential_damage_against_a_bench_pokemon() {
+    let (b, pk, idx) = sides([&["rhyhorn"], &["venusaur", "skarmory"]]);
+    let a = idx[0][0];
+    let each = idx[1].iter().map(|&d| {
+        let damage = |m| pk[a].damage_to(m, &pk[d].defender(), &Arena::new(1500, 50.0));
+        let best = pk[a].charged_moves.iter().flatten().map(damage).max();
+        let potential = calculate_potential_damage(&b.battle, &pk, a, d, 100, false).unwrap();
+        assert_eq!(potential, i64::from(best.unwrap()), "{}", pk[d].species_id);
+        potential
+    });
+    let [venusaur, skarmory] = <[i64; 2]>::try_from(each.collect::<Vec<_>>()).unwrap();
+    assert_ne!(venusaur, skarmory);
+}
+
+/// Every Pokemon of a team has 2 shields at the start, and the AI plays the scenarios of the bench with them.
+#[test]
+fn the_bench_starts_with_two_shields() {
+    let (mut b, mut pk, idx) = sides([&TEAM_A, &TEAM_B]);
+    let mut obs = NoAiObserver;
+    AiBattleRun::start(&mut b, &mut pk, archetypes(), &spec(idx, 9), &mut obs).expect("start");
+    assert!(pk.iter().all(|p| (p.shields, p.starting_shields) == (2, 2)));
 }
 
 /// A large energy with a move that deals more damage than its energy: the result is above the i32 range.
@@ -285,7 +311,7 @@ fn potential_damage_above_i32() {
         .max()
         .unwrap();
     assert!(want > i64::from(i32::MAX), "{want}");
-    let big = calculate_potential_damage(&mut b.battle, &pk, a, d, i32::MAX, true).unwrap();
+    let big = calculate_potential_damage(&b.battle, &pk, a, d, i32::MAX, true).unwrap();
     assert_eq!(big, want);
 }
 

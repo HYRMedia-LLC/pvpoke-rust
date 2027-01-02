@@ -279,3 +279,32 @@ fn mega_level_4_level_cap_by_initialize_argument() {
     p.initialize(true, &master).expect("initialize");
     assert_eq!((p.level, p.level_cap), (52.0, 52.0));
 }
+
+/// Aura Wheel of the other form is not in a pool: a reset in that form keeps the damage of the form change, also when
+/// the stat stages are different, and the next change to the form calculates it again.
+#[test]
+fn a_reset_keeps_the_damage_of_a_form_move() {
+    let against = great().against(built("medicham").defender());
+    let mut p = built("morpeko_full_belly");
+    let charged = ["AURA_WHEEL_ELECTRIC", "PSYCHIC_FANGS"];
+    select_moveset(&mut p, None, Some(&charged), &against).unwrap();
+    let damages = |p: &Pokemon| [0, 1].map(|i| p.mv(p.charged_moves.get(i).unwrap()).damage);
+
+    p.change_form("morpeko_hangry", &against).unwrap();
+    let base = damages(&p);
+    p.change_form("morpeko_full_belly", &against).unwrap();
+    p.stat_buffs = [4, 0];
+    p.change_form("morpeko_hangry", &against).unwrap();
+    let raised = damages(&p);
+    assert!(raised[0] > base[0] && raised[1] > base[1]);
+
+    p.start_form_id = Some("morpeko_hangry");
+    p.reset(false, &against).unwrap();
+    assert_eq!((p.stat_buffs, damages(&p)), ([0, 0], [raised[0], base[1]]));
+    p.reset_for_battle(&against).unwrap();
+    assert_eq!(damages(&p), [raised[0], base[1]]);
+
+    p.change_form("morpeko_full_belly", &against).unwrap();
+    p.change_form("morpeko_hangry", &against).unwrap();
+    assert_eq!(damages(&p), base);
+}

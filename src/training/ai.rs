@@ -4,7 +4,7 @@
 use super::{
     Archetype, Error, Scenario, ScenarioKind, Scenarios, Strategy, Tactic, hp_ratio, round_half_up,
 };
-use crate::battle::{Battle, Weighted, choose_option};
+use crate::battle::{Battle, Weighted, choose_option, league_of};
 use crate::pokemon::Pokemon;
 
 // The tunables of evaluate_matchup.
@@ -367,25 +367,28 @@ fn harmless_weight(p: &Pokemon) -> Result<Option<f64>, Error> {
 /// `CalculatePotentialDamage`: the largest damage that one charged move of list Pokemon `attacker` deals to
 /// `defender` with the energy. With `stack` the damage counts floor(energy / move energy) times (negative for
 /// a negative energy), else once when the energy is enough. No charged moves give 0. The result is an `i64`: a
-/// large energy must not overflow.
+/// large energy must not overflow. The two Pokemon need not be in the slots of the battle, so it does not use the
+/// damage table, which holds the damage between the slots.
 pub fn calculate_potential_damage(
-    b: &mut Battle,
+    b: &Battle,
     pk: &[Pokemon],
     attacker: usize,
     defender: usize,
     energy: i32,
     stack: bool,
 ) -> Result<i64, Error> {
+    let (a, d) = (&pk[attacker], pk[defender].defender());
+    let league = league_of(b, attacker);
     let mut best = 0;
-    for (i, m) in pk[attacker].charged_moves.iter().enumerate() {
+    for (i, m) in a.charged_moves.iter().enumerate() {
         let m = m.ok_or(Error::MissingMove)?;
-        let cost = pk[attacker].mv(m).energy();
+        let cost = a.mv(m).energy();
         let count = if stack {
             energy.div_euclid(cost)
         } else {
             i32::from(cost <= energy)
         };
-        let damage = i64::from(count) * i64::from(b.damage(pk, attacker, defender, m));
+        let damage = i64::from(count) * i64::from(a.damage_to(m, &d, &league));
         if i == 0 || damage > best {
             best = damage;
         }
