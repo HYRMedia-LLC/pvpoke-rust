@@ -245,3 +245,50 @@ fn parallel_rows_match_the_serial_battles_and_scores() {
     cfg.move_select_mode = MoveSelectMode::Auto;
     compare(&cfg);
 }
+
+/// Morpeko in Hangry Mode carries the damage of Aura Wheel from one battle to the next. Each number of workers gives the
+/// ratings of PvPoke, which plays the scenarios one after the other.
+#[test]
+fn a_form_move_keeps_its_damage_in_the_reference_order() {
+    use super::{Config, RunOptions, run};
+    use crate::gamemaster::{GameMaster, Rules, rankings};
+    use std::num::NonZeroUsize;
+
+    let raw = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/data/gamemaster.json")).unwrap();
+    let mut gm = GameMaster::parse(&raw, Rules::PvPoke).unwrap();
+    let hangry = |p: &&mut crate::gamemaster::PokemonData| p.species_id == "morpeko_hangry";
+    gm.pokemon.iter_mut().find(hangry).unwrap().released = true;
+    let ids = ["minior_core", "phanpy", "morpeko_hangry"];
+    let mut cfg = Config::new(1500, gm.cup_by_name("all").unwrap().clone());
+    cfg.species = Some(ids.map(String::from).into());
+    let moves = br#"[
+        {"speciesId":"minior_core","moves":{"fastMoves":[{"moveId":"TAKE_DOWN"}],"chargedMoves":[{"moveId":"ACROBATICS"}]}},
+        {"speciesId":"phanpy","moves":{"fastMoves":[{"moveId":"TACKLE"}],
+            "chargedMoves":[{"moveId":"ROCK_SLIDE"},{"moveId":"BODY_SLAM"}]}},
+        {"speciesId":"morpeko_hangry","moves":{"fastMoves":[{"moveId":"THUNDER_SHOCK"}],
+            "chargedMoves":[{"moveId":"OUTRAGE"},{"moveId":"AURA_WHEEL_DARK"}]}}
+    ]"#;
+    cfg.ranking_data = Some(rankings(moves).unwrap());
+    for workers in [1, 3] {
+        let options = RunOptions {
+            matrix: false,
+            workers: NonZeroUsize::new(workers),
+        };
+        let result = run(&gm, &cfg, options).unwrap();
+        let ratings = result.scenarios.iter().map(|s| {
+            let rating = |id| s.entries.iter().find(|e| e.species_id == id);
+            ids.map(|id| rating(id).unwrap().rating)
+        });
+        assert_eq!(
+            ratings.collect::<Vec<_>>(),
+            [
+                [515, 583, 499],
+                [431, 431, 636],
+                [520, 589, 582],
+                [523, 586, 583],
+                [312, 366, 310]
+            ],
+            "{workers} workers"
+        );
+    }
+}

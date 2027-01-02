@@ -5,7 +5,11 @@
 //! Each worker owns a copy of the list as built and its `Battle`. With one worker, the calling thread plays the
 //! battles. The calling thread commits each row in the reference order (`commit::Committer`), so the output does not
 //! depend on the number of workers.
+//!
+//! A Pokemon that starts its battles with a move outside its pools (Morpeko in Hangry Mode) carries the damage of this
+//! move from one battle to the next. A list with such a Pokemon runs on one worker in the reference order (`in_order`).
 
+use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -16,7 +20,7 @@ use super::rows::{CellScratch, Ratings, Shape, play_auto, side_usage, simulate_f
 use super::{Error, MoveSelectMode, RunObserver, RunOptions, RunResult, check_canceled};
 use crate::battle::Battle;
 use crate::gamemaster::Scenario;
-use crate::pokemon::{Pokemon, has_unique_pool_ids};
+use crate::pokemon::{Pokemon, has_unique_pool_ids, starts_outside_pools};
 
 /// The number of workers for a run without `RunOptions::workers`. A small cup costs less to run directly, and each
 /// worker has a copy of the list.
@@ -66,10 +70,10 @@ struct Job<'a> {
 }
 
 impl Job<'_> {
-    /// An empty result for each scenario of row `i`, with room for its real cells.
-    fn row_outs<'gm>(&self, i: usize) -> Vec<RowOut<'gm>> {
+    /// An empty result for each of these scenarios of row `i`, with room for its real cells.
+    fn row_outs<'gm>(&self, i: usize, scenarios: Range<usize>) -> Vec<RowOut<'gm>> {
         let shape = self.shape;
-        self.plans
+        self.plans[scenarios]
             .iter()
             .map(|plan| {
                 let mut real_count = 0usize;
@@ -160,9 +164,9 @@ impl<'gm> Worker<'gm> {
         }
     }
 
-    /// Plays row `i` in every scenario.
-    fn row_all(&mut self, job: &Job, i: usize) -> Vec<RowOut<'gm>> {
-        let mut outs = job.row_outs(i);
+    /// Plays row `i` in these scenarios.
+    fn row(&mut self, job: &Job, i: usize, scenarios: Range<usize>) -> Vec<RowOut<'gm>> {
+        let mut outs = job.row_outs(i, scenarios.clone());
         let mut req_pos = vec![0usize; outs.len()];
         let mut active = outs.len();
         for (j, &t) in job.shape.targets.iter().enumerate() {
@@ -170,7 +174,7 @@ impl<'gm> Worker<'gm> {
                 break;
             }
             let mut pair = Pair::new(job, i, j, t);
-            for (k, out) in outs.iter_mut().enumerate() {
+            for (n, (out, k)) in outs.iter_mut().zip(scenarios.clone()).enumerate() {
                 let plan = &job.plans[k];
                 if out.stops || job.shape.mirrored(plan.symmetric, i, t) {
                     continue;
@@ -183,7 +187,7 @@ impl<'gm> Worker<'gm> {
                     active -= 1;
                     continue;
                 }
-                self.take_snapshots(plan, &pair, &mut req_pos[k], out);
+                self.take_snapshots(plan, &pair, &mut req_pos[n], out);
             }
         }
         outs
@@ -339,17 +343,13 @@ pub(super) fn rank<'gm>(
         mode: setup.mode,
     };
 
+    let all = 0..job.plans.len();
+    let arena = setup.arena();
+    if ranker.list.iter().any(|p| starts_outside_pools(p, &arena)) {
+        return in_order(ranker, &job, all.map(|k| k..k + 1), opt, workers, observer);
+    }
     if workers <= 1 {
-        let mut w = Worker::new(ranker);
-        let mut committer = Committer::new(ranker, &job.plans);
-        for i in 0..n {
-            check_canceled(observer)?;
-            let outs = w.row_all(&job, i);
-            committer.commit_row(i, outs, observer)?;
-        }
-        let mut res = committer.finish(ranker, opt, 1, observer)?;
-        res.real_cells = w.played;
-        return Ok(res);
+        return in_order(ranker, &job, std::iter::once(all), opt, 1, observer);
     }
 
     let next = AtomicUsize::new(0);
@@ -365,7 +365,7 @@ pub(super) fn rank<'gm>(
                         if i >= n || check_canceled(observer).is_err() {
                             break;
                         }
-                        let outs = w.row_all(job, i);
+                        let outs = w.row(job, i, 0..job.plans.len());
                         if tx.send((i, outs)).is_err() {
                             break;
                         }
@@ -382,6 +382,30 @@ pub(super) fn rank<'gm>(
             .sum();
         Ok(res)
     })
+}
+
+/// The ranking on the calling thread: the rows in list order for each group of scenarios. The scoring has `threads`
+/// threads.
+fn in_order<'gm>(
+    ranker: &Ranker<'gm, '_, '_>,
+    job: &Job,
+    groups: impl Iterator<Item = Range<usize>>,
+    opt: RunOptions,
+    threads: usize,
+    observer: Option<&dyn RunObserver>,
+) -> Result<RunResult<'gm>, Error> {
+    let mut w = Worker::new(ranker);
+    let mut committer = Committer::new(ranker, &job.plans);
+    for group in groups {
+        for i in 0..job.shape.rows() {
+            check_canceled(observer)?;
+            let outs = w.row(job, i, group.clone());
+            committer.commit_row(i, group.start, outs, observer)?;
+        }
+    }
+    let mut res = committer.finish(ranker, opt, threads, observer)?;
+    res.real_cells = w.played;
+    Ok(res)
 }
 
 /// Commits the rows of the workers in list order.
@@ -404,7 +428,7 @@ fn commit_parallel<'gm>(
             inbox[v] = Some(outs);
         }
         let outs = inbox[i].take().expect("the row was received");
-        committer.commit_row(i, outs, observer)?;
+        committer.commit_row(i, 0, outs, observer)?;
     }
     committer.finish(ranker, opt, workers, observer)
 }

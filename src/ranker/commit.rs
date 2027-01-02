@@ -189,23 +189,26 @@ impl<'s, 'gm> Committer<'s, 'gm> {
         }
     }
 
+    /// Commits row `i` of the scenarios from `first`. The scenarios before `first` are complete, so an error in it is
+    /// the error of the run.
     pub fn commit_row(
         &mut self,
         i: usize,
+        first: usize,
         mut outs: Vec<RowOut<'gm>>,
         observer: Option<&dyn RunObserver>,
     ) -> Result<(), Error> {
         let n = self.shape.rows();
-        for (k, out) in outs.iter_mut().enumerate() {
+        for (k, out) in (first..).zip(&mut outs) {
             if self.errors[k].is_some() {
                 continue;
             }
             let mut cells = Recorded::new(self.shape, self.plans[k].symmetric, out);
             if let Err(e) = self.commits[k].row(String::new(), &mut cells) {
-                self.errors[k] = Some(e);
-                if k == 0 {
-                    return Err(self.errors[0].take().expect("error"));
+                if k == first {
+                    return Err(e);
                 }
+                self.errors[k] = Some(e);
                 continue;
             }
             if let Some(o) = observer {
